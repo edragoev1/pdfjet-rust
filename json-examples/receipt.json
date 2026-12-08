@@ -6,7 +6,7 @@
   "styles": {
     "body": { "size": 9.5 },
     "heading1": { "size": 16 },
-    "table": { "size": 9.5, "headerBackground": "#f2f2f2", "lines": "#d0d0d0" }
+    "table": { "size": 9.5, "headerBackground": "#f2f2f2", "lines": "#d0d0d0", "spaceAfter": 14 }
   },
 
   "footer": [
