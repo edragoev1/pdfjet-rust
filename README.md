@@ -1,0 +1,59 @@
+# PDFjet for Rust and WebAssembly
+
+Accessible PDFs from JSON. You describe the document, its headings,
+paragraphs, lists, tables, images and barcodes, and get back the bytes of a
+PDF that is tagged for screen readers (PDF/UA-1) and ready for archiving
+(PDF/A-3a). Every PDF, every time: there is nothing to turn on.
+
+This is the source of two packages:
+
+- **The crate `pdfjet`**, for Rust programs.
+- **The npm package `@pdfjet/core`**, the same engine compiled to
+  WebAssembly, for Node, Bun, Deno, Cloudflare Workers and browsers. Its
+  README, with the whole JSON of a document, is [npm/README.md](npm/README.md).
+
+PDFjet has made PDFs since 2001, in Java, C#, Go and Swift. This is its
+engine in Rust, with an API of its own: a document is JSON.
+
+## Build
+
+```bash
+cargo test                 # the engine's tests
+npm/build.sh               # npm/pdfjet.wasm, and its SHA-256
+cd npm && node test.mjs    # the package in Node (needs veraPDF and poppler)
+```
+
+`json-examples/make-pdfs.sh` draws each JSON example beside it.
+
+## The same bytes as the release
+
+`npm/build.sh` builds `pdfjet.wasm` with the Rust of `rust-toolchain.toml`,
+the paths of your computer left out of it, so that it is the same file on
+every computer. Build it from the release's commit and compare its SHA-256
+with the one in the release notes: the module npm gave you is this source.
+
+## The folders
+
+| Folder | What it holds |
+| --- | --- |
+| `src` | The engine |
+| `tests`, `testdata` | Its tests |
+| `examples` | Small programs: a JSON document to a PDF, a PDF read, and others |
+| `fonts` | IBM Plex Sans, IBM Plex Serif and Cascadia Mono, with their licenses: Plex Sans and Cascadia Mono's regular and bold built into the module, the rest shipped in the npm package's `fonts` folder |
+| `json-examples` | Documents as JSON (an invoice, a receipt, a report, barcodes, Markdown), each with its PDF |
+| `json-schema` | The JSON Schema of a document |
+| `npm` | The npm package `@pdfjet/core` |
+
+## PDFjet Pro
+
+E-invoices of ZUGFeRD, Factur-X and XRechnung, the Swiss QR-bill, the EPC
+QR code, hyphenation and digital signatures (PAdES) are in PDFjet Pro for JavaScript, a module loaded in
+place of this one, with the same `pdf()`. It is sold under a commercial
+license: [pdfjet.com/javascript](https://pdfjet.com/javascript/).
+
+## License
+
+MIT, in [LICENSE](LICENSE). The fonts are under the SIL Open Font License
+1.1, their texts in `fonts`. The crates built into the WebAssembly module
+are under their own licenses, whose texts and notices
+`third-party-notices.py` writes into `npm/THIRD-PARTY-NOTICES.txt`.

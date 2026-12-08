@@ -1,0 +1,419 @@
+# @pdfjet/core
+
+Accessible PDFs from JSON, in WebAssembly. You describe the document,
+its headings, paragraphs, lists, tables, images and barcodes, and get back
+the bytes of a PDF that is tagged for screen readers (PDF/UA-1) and ready
+for archiving (PDF/A-3a). Every PDF, every time: there is nothing to turn on.
+
+- One file of WebAssembly, fonts included: about 1.4 MB compressed, no
+  dependencies, nothing to install on the server.
+- Node (20 or later), Bun, Deno, Cloudflare Workers and browsers, with the
+  same code.
+- Text and tables that flow over pages, with the table's header on each.
+- Embedded fonts: IBM Plex Sans is built in, and Cascadia Mono for code;
+  IBM Plex Serif comes with the package, and any TrueType or OpenType font
+  of your own works too, Chinese, Japanese and Korean among them.
+- Right to left text: Hebrew and Arabic, in a font of your own that has
+  them, with numbers and Latin words in it.
+- PNG, JPEG and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
+- Markdown, drawn as the rest of the document.
+- For JavaScript and TypeScript: the types come with it.
+
+**E-invoices** of ZUGFeRD, Factur-X and XRechnung, the Swiss QR-bill,
+hyphenation and **digital signatures** (PAdES, B-B to B-LTA, with WebCrypto
+or a key service) are in PDFjet Pro for JavaScript: a module you load in
+place of this one, with the same `pdf()` and a `sign()`. See
+[pdfjet.com/javascript](https://pdfjet.com/javascript/).
+
+PDFjet has made PDFs since 2001, in Java, C#, Go and Swift. This package is
+its engine in Rust, compiled to WebAssembly, with an API of its own: a
+document is JSON.
+
+## Install
+
+```bash
+npm install @pdfjet/core
+```
+
+## A first PDF
+
+```js
+import { pdf } from "@pdfjet/core";
+import { writeFile } from "node:fs/promises";
+
+const bytes = await pdf({
+  title: "Hello",
+  language: "en-US",
+  content: [
+    { heading: "Hello", level: 1 },
+    { paragraph: "A PDF of PDF/UA-1 and PDF/A-3a, from a few lines of JSON." },
+  ],
+});
+await writeFile("hello.pdf", bytes);
+```
+
+`pdf(document, options)` returns a `Promise<Uint8Array>`. The document may
+be an object or its JSON text.
+
+## Cloudflare Workers
+
+The package has a build for Workers: Wrangler bundles its WebAssembly with
+the Worker, which is ready before the first request.
+
+```js
+import { pdf, PdfjetError } from "@pdfjet/core";
+
+export default {
+  async fetch(request) {
+    const document = await request.json();
+    try {
+      const bytes = await pdf(document);
+      return new Response(bytes, { headers: { "content-type": "application/pdf" } });
+    } catch (e) {
+      if (e instanceof PdfjetError) return new Response(e.message, { status: 400 });
+      throw e;
+    }
+  },
+};
+```
+
+A PNG is read a row at a time, never all its pixels at once, so that a large
+one fits the 128 MB of an isolate.
+
+## Browsers
+
+With a bundler such as Vite, import it as in Node: the bundler copies
+`pdfjet.wasm` beside your code, and the first `pdf()` loads it. Vite says
+`Module "node:fs/promises" has been externalized for browser
+compatibility`: that is the package's code for Node, which a browser never
+runs, and the warning can be ignored. To load the module from elsewhere,
+call `init()` first:
+
+```js
+import { init, pdf } from "@pdfjet/core";
+
+await init("/assets/pdfjet.wasm"); // a URL, a Response, bytes or a WebAssembly.Module
+const bytes = await pdf(document);
+const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+```
+
+## The document
+
+```json
+{
+  "title": "Invoice 1042",
+  "language": "en-US",
+  "page": { "size": "Letter", "orientation": "portrait", "margins": [54, 54, 54, 54] },
+  "styles": { "heading1": { "size": 22, "color": "#1f3a5f" } },
+  "header": [],
+  "footer": [{ "paragraph": "Page {page} of {pages}", "align": "center", "size": 8 }],
+  "content": []
+}
+```
+
+- **`title` and `language` are required.** A screen reader reads the title
+  first and speaks the text in the language, a tag such as `"en-US"`,
+  `"fr-CA"` or `"he"`.
+- **`page`:** `Letter` (the default), `Legal`, `Tabloid`, `A3`, `A4` or
+  `A5`, `portrait` or `landscape`; margins in points, top, right, bottom,
+  left (72 points to the inch). A page break may change the size or
+  orientation of the pages after it:
+  `{ "pageBreak": true, "page": { "orientation": "landscape" } }`.
+- **`header` and `footer`:** drawn on every page and skipped by screen
+  readers; `{page}` and `{pages}` are filled in.
+- **`content`:** the elements, one after another, over as many pages as
+  they take.
+
+### Elements
+
+| Element | Example |
+|---|---|
+| Heading | `{ "heading": "Results", "level": 2 }` |
+| Paragraph | `{ "paragraph": "Text.\nA new line.", "align": "justify" }` |
+| List | `{ "list": ["One", "Two", ["Two a", "Two b"]], "numbered": true }` |
+| Table | `{ "table": { "header": ["Item", "Price"], "rows": [["Tea", "$3"]], "footer": [["Total", "$3"]] } }` |
+| Image | `{ "image": "logo", "alt": "Acme Consulting", "width": 170 }` |
+| Barcode | `{ "barcode": "https://acme.example/pay", "type": "qr", "alt": "Link to pay online" }` |
+| Markdown | `{ "markdown": "Some **bold** and a [link](https://pdfjet.com)." }` |
+| Columns | `{ "columns": [{ "width": 2, "content": [] }, { "width": 1, "content": [] }] }` |
+| Page break | `{ "pageBreak": true }` |
+
+- **Text** is a string, or a list of runs, each of its own look:
+  `[{ "text": "Total: ", "bold": true }, { "text": "$1,706.87" }]`. A run
+  takes `bold`, `italic`, `strikethrough`, `font`, `size`, `color`
+  (`"#1a2b3c"`), `link` (underlined) and `language`; a paragraph or a heading takes the same, for all its runs,
+  and `align` (`left`, `center`, `right`, `justify`). A paragraph's
+  `maxLines` cuts its text with "…" to that many lines (a label, a caption).
+- **A list** after an item, in the list, is that item's own list. A
+  numbered list starts at 1, or at its `start`; `itemSpace` sets the points
+  between its items, or `styles.list.itemSpace` those of every list.
+- **Tables:** the header is required, for screen readers. The column
+  widths are shares, `[{ "width": 6 }, { "width": 1, "align": "right" }]`,
+  or fitted to the text when none is given; a column's `background`
+  shades its rows (a calendar's weekend). The footer rows hold the
+  totals; a long table goes on over pages, its header repeated.
+  `"rowHeight"` sets the least height of the rows in points, or `"fill"`
+  shares the rest of the page among them (room to write in).
+- **Large tables,** `"large": true`, for thousands of rows: each cell one
+  line of plain text, numbers aligned right, the columns fitted to their
+  text and the table set smaller (down to 8 points) to fit the page, its
+  last columns and any field too wide cut with "…". Several times faster
+  and smaller than a table of wrapped cells; no footer rows, runs or
+  column alignment.
+- **Images and barcodes** need `alt`, what they show or hold, or, for an
+  image that only decorates, `"decorative": true`. `"fit": "page"` makes
+  an image as large as the rest of the page allows, in the middle of it;
+  with `"turnPage": true` its page is turned to landscape for a wide image
+  (a photo album, scans).
+- **Barcodes:** `qr`, `code128`, `ean13` and `upca`. An EAN-13 or UPC-A
+  takes its digits with or without the check digit, which is checked. A
+  QR code's `errorCorrection` is `"L"`, `"M"` (the default), `"Q"` or `"H"`.
+- **Columns** put elements side by side, as a letterhead or an address
+  beside the dates, or small tables (a year's months); a row of columns
+  stays on one page.
+
+### Styles
+
+`styles` sets the look of the whole document: `body`, `heading1` to
+`heading6`, `list`, `table`, `link`, `header` and `footer`, each with
+`font`, `size`, `color`, `bold`, `italic`, and `lineHeight` (a multiple of
+the size) and `spaceAfter` (points). A table's style also takes
+`headerBackground`, `lines` and `stripe` colors, and the header row's own
+`headerSize` and `headerAlign`; `columns` takes the `spaceAfter` of every
+row of columns. An element's own properties win over its style.
+
+### Images and fonts
+
+Images and your own fonts are given beside the document, by the names it
+uses:
+
+```js
+const bytes = await pdf(document, {
+  images: { logo: await readFile("logo.svg") },
+  fonts: {
+    brand: { regular: await readFile("Brand-Regular.otf"), bold: await readFile("Brand-Bold.otf") },
+    jp: await readFile("IBMPlexSansJP-Regular.otf"),
+  },
+});
+```
+
+A font is used by its name, `"font": "brand"`; `bold` and `italic` pick
+its faces, `regular`, `bold`, `italic` and `boldItalic`. Fonts are
+embedded as a subset of the characters drawn.
+
+Built into the module are `"Plex Sans"` (the default), all four faces, and
+`"Cascadia Mono"` upright, regular and bold, which Markdown's code is drawn
+in. `"Plex Serif"` and Cascadia Mono's italics come with the package as
+files, to give as any font: the module stays smaller for the many
+documents that never use them.
+
+```js
+const serif = (face) => readFile(new URL(import.meta.resolve(`@pdfjet/core/fonts/IBMPlexSerif-${face}.otf`)));
+const bytes = await pdf(document, {
+  fonts: { "Plex Serif": { regular: await serif("Regular"), bold: await serif("Bold"),
+                           italic: await serif("Italic"), boldItalic: await serif("BoldItalic") } },
+});
+```
+
+A font given by the name of a built-in one is used in its place.
+
+**Which fonts draw which text.** Plex Sans, Plex Serif and Cascadia Mono
+draw Latin, Greek and Cyrillic. Hebrew, Arabic, Chinese, Japanese, Korean
+and other scripts need a font of your own that has them, such as IBM Plex
+Sans Hebrew, IBM Plex Sans Arabic or IBM Plex Sans JP (the .otf files of
+github.com/IBM/plex), or a Noto font. A character the font does not have
+is drawn as an empty box, and `pdf()` does not say so: look at the first
+PDF of a new language. Give the font for the whole document in `styles`,
+or for a paragraph or a run as its `font`:
+
+```js
+const hebrew = { regular: await readFile("IBMPlexSansHebrew-Regular.otf"),
+                 bold: await readFile("IBMPlexSansHebrew-Bold.otf") };
+const bytes = await pdf({
+  title: "דוח שנתי",
+  language: "he",
+  styles: { body: { font: "hebrew" }, heading1: { font: "hebrew" }, table: { font: "hebrew" } },
+  content: [{ heading: "דוח שנתי", level: 1 }, { paragraph: "המכירות גדלו ב-12% בשנת 2026." }],
+}, { fonts: { hebrew } });
+```
+
+A font has the letters it was made for: Plex Sans Hebrew has Latin and
+Hebrew, but no Greek, so a Greek paragraph in that document takes
+`"font": "Plex Sans"`.
+
+Images are SVG, PNG of every kind, and JPEG in gray or RGB of up to 250
+million pixels. A CMYK JPEG is refused, since the PDFs are PDF/A in sRGB:
+save it as RGB.
+
+### Attached files
+
+A PDF/A-3 document can carry files: the data behind a table, the XML of an
+invoice. Give their bytes beside the document, as images:
+
+```js
+const bytes = await pdf({
+  title: "Sales, first quarter",
+  language: "en-CA",
+  attachments: [{ file: "csv", name: "sales.csv", relationship: "Data", description: "The figures, as CSV" }],
+  content: [{ paragraph: "The figures are attached as sales.csv." }],
+}, { files: { csv: await readFile("sales.csv") } });
+```
+
+`relationship` is `Source`, `Data`, `Alternative`, `Supplement` or
+`Unspecified` (the default); `mediaType` is found from the name unless
+given.
+
+### Right to left
+
+A paragraph, heading, list item or table cell whose first letter is Hebrew
+or Arabic, drawn in a font that has them (see "Which fonts draw which
+text"), is right to left: aligned to the right, its numbers and Latin
+words left to right in it. A document whose `language` is Hebrew, Arabic,
+Persian, Urdu or Yiddish also puts the first column of its tables, and of
+its rows of columns, on the right. Screen readers and copies get the text
+in the order it was written.
+
+An invoice in Arabic, in IBM Plex Sans Arabic (`IBMPlexSansArabic-Regular.otf`
+and `-Bold.otf` of github.com/IBM/plex), its table's first column on the
+right, its amounts and the Latin name in the lines left to right. In
+Arabic text, numbers are joined by a slash, a comma or a point, as
+2026/12/01: by the Unicode rules of right to left text, which every viewer
+follows, a hyphen between numbers after Arabic letters parts them, and
+2026-12-01 reads 01-12-2026.
+
+```js
+import { pdf } from "@pdfjet/core";
+import { readFile, writeFile } from "node:fs/promises";
+
+const arabic = {
+  regular: await readFile("IBMPlexSansArabic-Regular.otf"),
+  bold: await readFile("IBMPlexSansArabic-Bold.otf"),
+};
+
+const document = {
+  title: "فاتورة رقم 2026/17",
+  language: "ar",
+  page: { size: "A4" },
+  styles: {
+    body: { font: "arabic" },
+    heading1: { font: "arabic" },
+    table: { font: "arabic" },
+    footer: { font: "arabic" },
+  },
+  footer: [{ paragraph: "صفحة {page} من {pages}", align: "center", size: 8 }],
+  content: [
+    { heading: "فاتورة رقم 2026/17", level: 1 },
+    { paragraph: "التاريخ: 2026/12/01\nالعميل: شركة النور للتجارة، دبي" },
+    { table: {
+      columns: [{ width: 5 }, { width: 1 }, { width: 2 }],
+      header: ["البند", "الكمية", "المبلغ (درهم)"],
+      rows: [
+        ["تصميم نماذج PDFjet Forms", "2", "1,500.00"],
+        ["تدريب الموظفين", "6", "900.00"],
+      ],
+      footer: [["", [{ text: "المجموع", bold: true }], [{ text: "2,400.00", bold: true }]]],
+    } },
+    { paragraph: "يرجى الدفع خلال 30 يوما. شكرا لتعاملكم معنا." },
+  ],
+};
+
+await writeFile("invoice-ar.pdf", await pdf(document, { fonts: { arabic } }));
+```
+
+### Many pages from data: certificates
+
+One document, a page for each person of a list: the pages are the same
+elements, made by a function, a page break between them. Here in
+landscape, in Plex Serif, which comes with the package as files, each
+certificate with a QR code that leads to its record:
+
+```js
+import { pdf } from "@pdfjet/core";
+import { readFile, writeFile } from "node:fs/promises";
+
+const serif = (face) => readFile(new URL(import.meta.resolve(`@pdfjet/core/fonts/IBMPlexSerif-${face}.otf`)));
+
+const course = { name: "Accessible PDF Forms, a Workshop", date: "December 3, 2026", hours: 6 };
+const people = [
+  { id: "C-2026-0141", name: "Amélie Fournier" },
+  { id: "C-2026-0142", name: "Daniel Okafor" },
+  { id: "C-2026-0143", name: "Sofía Hernández" },
+];
+
+const certificate = (person) => [
+  { paragraph: "Certificate of Completion", align: "center", size: 14, color: "#2b5ea7" },
+  { heading: person.name, level: 1, align: "center", size: 36 },
+  { paragraph: [
+      { text: "has completed " },
+      { text: course.name, italic: true },
+      { text: `, ${course.hours} hours, on ${course.date}.` },
+    ], align: "center", size: 14 },
+  { columns: [
+    { width: 3, content: [
+      { paragraph: "Jane Smith\nInstructor, Acme Training", size: 10 },
+    ] },
+    { width: 1, content: [
+      { barcode: `https://acme.example/certificates/${person.id}`, type: "qr", width: 64, align: "right",
+        alt: `Link to the record of certificate ${person.id}` },
+      { paragraph: person.id, align: "right", size: 8 },
+    ] },
+  ] },
+];
+
+const document = {
+  title: `Certificates: ${course.name}`,
+  language: "en-US",
+  page: { size: "Letter", orientation: "landscape", margins: [150, 108, 72, 108] },
+  styles: {
+    body: { font: "Plex Serif", spaceAfter: 40 },
+    heading1: { font: "Plex Serif", spaceAfter: 28 },
+  },
+  content: people.flatMap((person, i) => [...(i > 0 ? [{ pageBreak: true }] : []), ...certificate(person)]),
+};
+
+const bytes = await pdf(document, {
+  fonts: { "Plex Serif": { regular: await serif("Regular"), bold: await serif("Bold"),
+                           italic: await serif("Italic"), boldItalic: await serif("BoldItalic") } },
+});
+await writeFile("certificates.pdf", bytes);
+```
+
+A list of a thousand people is a document of a thousand pages, made the
+same way; or a document for each, in a loop of `pdf()`.
+
+## When a document is wrong
+
+`pdf()` throws a `PdfjetError` that says what to change and where:
+
+```
+content[2].table.rows[1]: 3 cells, and a header of 4
+content[0].columns[0].content[0]: an image needs its alt, or "decorative": true
+content[5]: the check digit of 4006381333932 is 1, not 2
+```
+
+Should the engine itself stop on something given, a fault of PDFjet's
+(a WebAssembly trap), `pdf()` throws a `PdfjetError` that says so and
+asks for the input at support@pdfjet.com; the engine is started again, and
+the next `pdf()` works.
+
+The JSON Schema of the document, for editors and validators, comes with
+the package as `@pdfjet/core/pdfjet.schema.json`, and so do its TypeScript
+types.
+
+Please note: text that needs a shaping engine, such as Hindi, Bengali,
+Tamil and Khmer, is not drawn yet; `pdf()` says so. All other languages
+work. A right to left paragraph is not justified: `"justify"` aligns it
+to the right.
+
+## Examples
+
+The samples of this README, and those of `llms.txt` beside it (an invoice,
+a report with a logo, Markdown and a table, and a refusal read), are whole
+programs to start from.
+
+## License
+
+MIT, in LICENSE. The fonts inside pdfjet.wasm are under the SIL Open Font
+License 1.1, in FONTS.txt; the Rust crates built into it are under their
+own licenses (MIT, Apache-2.0 and Zlib), whose texts and notices are in
+THIRD-PARTY-NOTICES.txt.

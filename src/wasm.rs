@@ -1,0 +1,300 @@
+//! The engine as a WebAssembly module, for a Worker or Node: JavaScript gives
+//! it the fonts once (add_font), then each request (write), with the moment
+//! and the document ID, which wasm32-unknown-unknown has no clock or random
+//! numbers for; the PDF, or the words of its refusal, is read back in its
+//! pieces (result_pieces, result_ptr, result_len), and let go (result_free).
+
+use crate::flow::{Extension, write_json_with};
+use crate::font::release_unused_fonts;
+use crate::pdf::PdfOptions;
+use crate::request::write_request;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+thread_local! {
+    static FONTS: RefCell<HashMap<String, Arc<[u8]>>> = RefCell::new(HashMap::new());
+    static RESULT: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    static LOW_MEMORY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The images and the user's fonts of the next document of PDFjet's
+    /// JSON (doc_add_image, doc_add_font), let go once it is written
+    static DOC_IMAGES: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
+    static DOC_FONTS: RefCell<HashMap<String, Arc<[u8]>>> = RefCell::new(HashMap::new());
+    static DOC_FILES: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
+}
+
+#[cfg(feature = "bundled-fonts")]
+macro_rules! bundled {
+    ($($family:literal / $name:literal),* $(,)?) => {
+        &[$(($name, include_bytes!(concat!("../fonts/", $family, "/", $name, ".otf")) as &[u8])),*]
+    };
+}
+
+/// The faces in the module, by their files' names: Plex Sans, the family
+/// of nearly every document made by a program, and Cascadia Mono upright,
+/// for Markdown's code (bold in a heading). Plex Serif and Cascadia Mono's
+/// italics, which few documents use, are files of the package (npm/fonts),
+/// given in the options as any font; PDFjet Pro's module carries them
+/// (7 December 2026: the module 1.97 MB compressed before, 1.34 MB after)
+#[cfg(feature = "bundled-fonts")]
+const BUNDLED: &[(&str, &[u8])] = bundled![
+    "IBMPlexSans" / "IBMPlexSans-Regular",
+    "IBMPlexSans" / "IBMPlexSans-Bold",
+    "IBMPlexSans" / "IBMPlexSans-Italic",
+    "IBMPlexSans" / "IBMPlexSans-BoldItalic",
+    "CascadiaMono" / "CascadiaMono-Regular",
+    "CascadiaMono" / "CascadiaMono-Bold",
+];
+#[cfg(not(feature = "bundled-fonts"))]
+const BUNDLED: &[(&str, &[u8])] = &[];
+
+/// Room for n bytes, which JavaScript fills
+/// The version of the module's interface with npm's core.js: the
+/// functions and how they are called. core.js refuses a module of another,
+/// which would fail obscurely, and names the PDFjet version to install.
+/// 2 (2 December 2026): doc_add_image and doc_add_file take the bytes'
+/// room from alloc, not a copy of them; JavaScript no longer frees it
+pub const ABI: u32 = 2;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pdfjet_abi() -> u32 {
+    ABI
+}
+
+/// The version of PDFjet this module was built from: major * 1,000,000 +
+/// minor * 1,000 + patch, 1.0.1 as 1000001
+#[unsafe(no_mangle)]
+pub extern "C" fn pdfjet_version() -> u32 {
+    let mut parts = env!("CARGO_PKG_VERSION").split('.').map(|p| p.parse::<u32>().unwrap_or(0));
+    let (major, minor, patch) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    major * 1_000_000 + minor * 1_000 + patch
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn alloc(n: usize) -> *mut u8 {
+    let mut v = Vec::<u8>::with_capacity(n.max(1));
+    let p = v.as_mut_ptr();
+    std::mem::forget(v);
+    p
+}
+
+/// # Safety
+///
+/// The pointer and the size are what `alloc` gave the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dealloc(p: *mut u8, n: usize) {
+    unsafe { drop(Vec::from_raw_parts(p, 0, n.max(1))) }
+}
+
+unsafe fn bytes<'a>(p: *const u8, n: usize) -> &'a [u8] {
+    if n == 0 { &[] } else { unsafe { std::slice::from_raw_parts(p, n) } }
+}
+
+/// PNGs read a row at a time, never whole, from now on: 1, or 0 for whole
+#[unsafe(no_mangle)]
+pub extern "C" fn set_low_memory(on: i32) {
+    LOW_MEMORY.with(|l| l.set(on != 0));
+}
+
+/// The font of the name, its .otf
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn add_font(name: *const u8, name_len: usize, data: *const u8, data_len: usize) {
+    let name = String::from_utf8_lossy(unsafe { bytes(name, name_len) }).into_owned();
+    let data: Arc<[u8]> = unsafe { bytes(data, data_len) }.into();
+    FONTS.with(|f| f.borrow_mut().insert(name, data));
+}
+
+/// The PDF of the request: 0, and the PDF in the result, or 1, and the
+/// words of its refusal
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn write(
+    req: *const u8,
+    req_len: usize,
+    date: *const u8,
+    date_len: usize,
+    uuid: *const u8,
+    uuid_len: usize,
+) -> i32 {
+    let data = unsafe { bytes(req, req_len) };
+    let create_date = String::from_utf8_lossy(unsafe { bytes(date, date_len) }).into_owned();
+    let uuid = String::from_utf8_lossy(unsafe { bytes(uuid, uuid_len) }).into_owned();
+    let result = FONTS.with(|fonts| {
+        let fonts = fonts.borrow();
+        let loader =
+            |name: &str| fonts.get(name).cloned().ok_or_else(|| format!("The font {name} is not one of the Worker's."));
+        let has_font = |name: &str| fonts.contains_key(name);
+        let low_memory_images = LOW_MEMORY.with(|l| l.get());
+        let options =
+            PdfOptions { create_date: Some(create_date), uuid: Some(uuid), low_memory_images, ..PdfOptions::default() };
+        write_request(data, &loader, &has_font, options)
+    });
+    let (code, pieces) = match result {
+        Ok(pdf) => (0, pdf),
+        Err(e) => (1, vec![e.into_bytes()]),
+    };
+    RESULT.with(|r| *r.borrow_mut() = pieces);
+    release_unused_fonts();
+    code
+}
+
+/// PDFjet Pro's part of the document, registered by Pro's module when it is
+/// loaded (its pro_init): the core's module and Pro's are one .wasm, the
+/// core's exports its own
+static EXTENSION: std::sync::OnceLock<&'static Extension> = std::sync::OnceLock::new();
+
+/// The extension the documents are written with, from now on; once
+pub fn register_extension(extension: &'static Extension) {
+    let _ = EXTENSION.set(extension);
+}
+
+/// The bytes JavaScript wrote into the room of alloc(n), taken as they are:
+/// not copied (a 10 MB photo needed 20 MB while it was), and freed with the
+/// document
+unsafe fn taken(p: *mut u8, n: usize) -> Vec<u8> {
+    unsafe { Vec::from_raw_parts(p, n, n.max(1)) }
+}
+
+/// An image of the next document of PDFjet's JSON, by its id; its bytes in
+/// the room of alloc(data_len), which the module keeps (ABI 2)
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doc_add_image(id: *const u8, id_len: usize, data: *mut u8, data_len: usize) {
+    let id = String::from_utf8_lossy(unsafe { bytes(id, id_len) }).into_owned();
+    let data = unsafe { taken(data, data_len) };
+    DOC_IMAGES.with(|m| m.borrow_mut().insert(id, data));
+}
+
+/// A file the next document of PDFjet's JSON attaches, by its id; its bytes
+/// in the room of alloc(data_len), which the module keeps (ABI 2)
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doc_add_file(id: *const u8, id_len: usize, data: *mut u8, data_len: usize) {
+    let id = String::from_utf8_lossy(unsafe { bytes(id, id_len) }).into_owned();
+    let data = unsafe { taken(data, data_len) };
+    DOC_FILES.with(|m| m.borrow_mut().insert(id, data));
+}
+
+/// A face of the user's font for the next document of PDFjet's JSON, by
+/// its key: "myfont", "myfont/bold", "myfont/italic", "myfont/boldItalic"
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doc_add_font(key: *const u8, key_len: usize, data: *const u8, data_len: usize) {
+    let key = String::from_utf8_lossy(unsafe { bytes(key, key_len) }).into_owned();
+    let data: Arc<[u8]> = unsafe { bytes(data, data_len) }.into();
+    DOC_FONTS.with(|m| m.borrow_mut().insert(key, data));
+}
+
+/// The images and fonts given for the next document let go, when it is not
+/// written after all
+#[unsafe(no_mangle)]
+pub extern "C" fn doc_clear() {
+    DOC_IMAGES.with(|m| m.borrow_mut().clear());
+    DOC_FONTS.with(|m| m.borrow_mut().clear());
+    DOC_FILES.with(|m| m.borrow_mut().clear());
+}
+
+/// The PDF of a document of PDFjet's JSON, with the images and fonts given
+/// for it, which are let go: 0, and the PDF in the result, or 1, and the
+/// words of its refusal. The bundled faces first, then those of add_font
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn write_document(
+    json: *const u8,
+    json_len: usize,
+    date: *const u8,
+    date_len: usize,
+    uuid: *const u8,
+    uuid_len: usize,
+) -> i32 {
+    let data = unsafe { bytes(json, json_len) };
+    let create_date = String::from_utf8_lossy(unsafe { bytes(date, date_len) }).into_owned();
+    let uuid = String::from_utf8_lossy(unsafe { bytes(uuid, uuid_len) }).into_owned();
+    let images = DOC_IMAGES.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    let user_fonts = DOC_FONTS.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    let files = DOC_FILES.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    let result = FONTS.with(|fonts| {
+        let fonts = fonts.borrow();
+        let loader = |name: &str| -> Result<Arc<[u8]>, String> {
+            if let Some(b) = bundled_face(name) {
+                return Ok(b);
+            }
+            fonts.get(name).cloned().ok_or_else(|| format!("the font {name} is not in the module"))
+        };
+        let low_memory_images = LOW_MEMORY.with(|l| l.get());
+        let options =
+            PdfOptions { create_date: Some(create_date), uuid: Some(uuid), low_memory_images, ..PdfOptions::default() };
+        write_json_with(data, &images, &files, &loader, &user_fonts, options, EXTENSION.get().copied())
+    });
+    let (code, pieces) = match result {
+        Ok(pdf) => (0, pdf),
+        Err(e) => (1, vec![e.into_bytes()]),
+    };
+    RESULT.with(|r| *r.borrow_mut() = pieces);
+    // The document's own fonts let go first, then what only the caches hold
+    drop(user_fonts);
+    release_unused_fonts();
+    code
+}
+
+/// A bundled face's bytes, made into one Arc for good the first time, so
+/// that the fonts read from them are read once (font.rs's caches are by the
+/// bytes' address: an Arc made for each document missed them, and each
+/// document's fonts stayed, 0.85 MB a document, 2 December 2026)
+fn bundled_face(name: &str) -> Option<Arc<[u8]>> {
+    type Faces = Vec<(&'static str, Arc<[u8]>)>;
+    static FACES: std::sync::OnceLock<Faces> = std::sync::OnceLock::new();
+    FACES
+        .get_or_init(|| BUNDLED.iter().map(|(n, b)| (*n, Arc::from(*b))).collect())
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, b)| b.clone())
+}
+
+/// The pieces of the result, the PDF or the words of its refusal: their
+/// number, and each one's bytes; JavaScript copies them out in order
+#[unsafe(no_mangle)]
+pub extern "C" fn result_pieces() -> usize {
+    RESULT.with(|r| r.borrow().len())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn result_ptr(i: usize) -> *const u8 {
+    RESULT.with(|r| r.borrow()[i].as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn result_len(i: usize) -> usize {
+    RESULT.with(|r| r.borrow()[i].len())
+}
+
+/// The result let go, once JavaScript has it
+#[unsafe(no_mangle)]
+pub extern "C" fn result_free() {
+    RESULT.with(|r| r.borrow_mut().clear());
+}

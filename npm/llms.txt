@@ -1,0 +1,109 @@
+# @pdfjet/core
+
+> @pdfjet/core makes accessible PDFs from JSON, in WebAssembly, in Node, Cloudflare Workers and browsers: every PDF tagged for screen readers (PDF/UA-1) and archival (PDF/A-3a). Headings, paragraphs of styled runs, lists, tables that flow over pages, images (PNG, JPEG, SVG), barcodes (QR, Code 128, EAN-13, UPC-A), Markdown, columns, headers and footers, embedded fonts, right to left text. No dependencies. This file is for AI coding assistants: the rules below are where code written without reading the examples goes wrong.
+
+## Install
+
+```bash
+npm install @pdfjet/core
+```
+
+```js
+import { pdf, PdfjetError } from "@pdfjet/core";
+```
+
+## Rules
+
+1. **`pdf(document, options)` is async and returns a `Uint8Array`:** `const bytes = await pdf(doc)`. Write it with `fs.writeFile`, return it as a `Response` body, or make a `Blob` of it. There is no builder, no pages to add and nothing to close: the document is one JSON object.
+2. **`title` and `language` are required**, and so are `alt` on every image and barcode (or `"decorative": true` on an image) and `header` on every table: the PDF is always PDF/UA-1, for screen readers. `language` is a BCP 47 tag such as `"en-US"`.
+3. **No coordinates.** `content` is a flow: elements one after another, over as many pages as they take. Place things side by side with `{ "columns": [{ "width": 2, "content": [...] }, { "width": 1, "content": [...] }] }`; a row of columns stays on one page, so a table in it is a small one (a long table goes on its own, under the columns).
+4. **An element is told by its key:** `heading` (with `level` 1 to 6), `paragraph`, `list`, `table`, `image`, `barcode`, `markdown`, `columns`, `pageBreak`. One of them per object; the other keys are its properties. A list: `{ "list": ["First", "Second", ["A sub-item of Second"]] }`, bullets, or `"numbered": true`.
+5. **Text is a string or a list of runs**, `[{ "text": "Total: ", "bold": true }, { "text": "$40" }]`. `"\n"` is a line break. No HTML: for rich text, runs, or a `markdown` element. A run takes `bold`, `italic`, `font`, `size`, `color`, `link`, `language`; a paragraph takes the same for all its runs, and `align` (`left`, `center`, `right`, `justify`). There is no underline.
+6. **Images and fonts are bytes, given in `options` by name**, never paths or URLs in the JSON: `{ image: "logo", alt: "..." }` with `pdf(doc, { images: { logo: bytes } })`. A font: `pdf(doc, { fonts: { brand: { regular, bold, italic, boldItalic } } })` (or the bytes of one face), used as `"font": "brand"`; `bold` and `italic` pick the face, which must be given. Built in: `"Plex Sans"` (the default) and `"Cascadia Mono"` (regular and bold); `"Plex Serif"` is not built in: give its faces from `@pdfjet/core/fonts/IBMPlexSerif-{Regular,Bold,Italic,BoldItalic}.otf` under the name `"Plex Serif"`. Images are SVG, PNG, or JPEG in gray or RGB: a CMYK JPEG is refused (convert it to RGB first). The built-in fonts draw Latin, Greek and Cyrillic only: Hebrew, Arabic, Chinese, Japanese, Korean and other scripts need a font that has them (IBM Plex Sans Hebrew, IBM Plex Sans Arabic, IBM Plex Sans JP, Noto), given in `options.fonts` and named in `styles: { body: { font: "hebrew" } }`, or as a paragraph's `font`. A character the font lacks is drawn as an empty box, with no error.
+7. **Tables:** `{ "table": { "columns": [...], "header": [...], "rows": [[...]], "footer": [[...]] } }`. Every row has as many cells as the header. Column widths are shares (`6, 1, 2` or percentages), given for every column or for none; `align` per column. Totals go in `footer`. A long table breaks over pages and repeats its header.
+8. **Sizes are points** (72 to the inch); colors are `"#1a2b3c"`; the page is an object, `"page": { "size": "A4", "orientation": "landscape", "margins": [54, 54, 54, 54] }`: sizes `Letter` (the default), `Legal`, `Tabloid`, `A3`, `A4`, `A5`, orientation `portrait` (the default) or `landscape`, margins in points `[top, right, bottom, left]`.
+9. **Look of the whole document in `styles`**, by fixed names: `body`, `heading1`…`heading6`, `list`, `table`, `link`, `header`, `footer` (`lineHeight`, `spaceAfter` only there). An element's own properties win.
+10. **Errors:** a wrong document throws `PdfjetError`, its message saying where and what: `content[2].table.rows[1]: 3 cells, and a header of 4`. Read it; do not retry the same document. Text in a script that needs shaping (Hindi, Bengali, Tamil, Khmer and others) is refused.
+11. **Cloudflare Workers:** import it the same way; Wrangler bundles the WebAssembly. **Browsers:** with a bundler, the same; without one, `await init(urlOfPdfjetWasm)` before `pdf()`.
+
+## An invoice
+
+```js
+import { pdf } from "@pdfjet/core";
+import { writeFile } from "node:fs/promises";
+
+const invoice = {
+  title: "Invoice 1042",
+  language: "en-US",
+  footer: [{ paragraph: "Acme Consulting · Page {page} of {pages}", align: "center", size: 8 }],
+  content: [
+    { columns: [
+      { width: 3, content: [{ paragraph: "Acme Consulting\n120 King Street West\nToronto ON M5H 1A1" }] },
+      { width: 2, content: [
+        { heading: "Invoice 1042", level: 1, align: "right" },
+        { paragraph: [{ text: "Due: ", bold: true }, { text: "December 31, 2026" }], align: "right" },
+      ] },
+    ] },
+    { table: {
+      columns: [{ width: 6 }, { width: 1, align: "right" }, { width: 2, align: "right" }],
+      header: ["Description", "Hours", "Amount"],
+      rows: [
+        ["Workshop: accessible PDF forms", "6", "$720.00"],
+        ["Form templates, design and review", "4", "$480.00"],
+      ],
+      footer: [["", "Total", [{ text: "$1,200.00", bold: true }]]],
+    } },
+    { barcode: "https://acme.example/pay/1042", type: "qr", alt: "Link to pay invoice 1042 online", width: 72 },
+  ],
+};
+
+await writeFile("invoice.pdf", await pdf(invoice));
+```
+
+## A report with a logo, Markdown and a table
+
+```js
+import { pdf } from "@pdfjet/core";
+import { readFile, writeFile } from "node:fs/promises";
+
+const rows = [];
+for (let month = 1; month <= 12; month++) {
+  rows.push([`2026-${String(month).padStart(2, "0")}`, String(100 + month * 7), `$${(2400 + month * 160).toLocaleString("en-US")}.00`]);
+}
+const report = {
+  title: "Sales report 2026",
+  language: "en-CA",
+  styles: { body: { lineHeight: 1.4 }, table: { stripe: "#f5f7fa" } },
+  header: [{ paragraph: "Acme Consulting · Sales report", size: 8, color: "#666666" }],
+  footer: [{ paragraph: "Page {page} of {pages}", align: "center", size: 8 }],
+  content: [
+    { image: "logo", alt: "Acme Consulting", width: 170 },
+    { heading: "Sales report 2026", level: 1 },
+    { markdown: "Orders are counted **when paid**. See [the method](https://acme.example/method).\n\n- Revenue in Canadian dollars\n- Before tax" },
+    { table: { columns: [{ width: 2 }, { width: 1, align: "right" }, { width: 2, align: "right" }], header: ["Month", "Orders", "Revenue"], rows } },
+  ],
+};
+
+const logo = await readFile("logo.svg");
+await writeFile("report.pdf", await pdf(report, { images: { logo } }));
+```
+
+## A refusal, read
+
+```js
+import { pdf, PdfjetError } from "@pdfjet/core";
+import { readFile } from "node:fs/promises";
+
+const logo = await readFile("logo.svg");
+try {
+  await pdf({ title: "Logo", language: "en", content: [{ image: "logo" }] }, { images: { logo } });
+} catch (e) {
+  if (!(e instanceof PdfjetError)) throw e;
+  console.log(e.message); // content[0]: an image needs its alt, or "decorative": true
+}
+```
+
+## More
+
+- README.md: Node, Cloudflare Workers, browsers, the document, styles, fonts, right to left
+- pdfjet.schema.json: the JSON Schema of the document; index.d.ts: its TypeScript types

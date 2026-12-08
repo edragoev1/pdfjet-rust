@@ -1,0 +1,342 @@
+// index.d.ts: the types of @pdfjet/core, written from the JSON Schema
+// (../../json-schema/pdfjet.schema.json; the design: JSON-API.md) and
+// checked against the examples by types-test.ts. The schema and the engine
+// check what types cannot: a row as long as the header, a language tag
+// well formed, the ids of images and fonts given.
+
+/** A BCP 47 tag: "en" or, better, "en-US". */
+export type Language = string;
+/** "#1a2b3c" */
+export type Color = string;
+/** "Plex Sans" (the default) and "Cascadia Mono", built in; "Plex Serif" or any id of a font given as bytes (@pdfjet/core/fonts/ has Plex Serif's faces). */
+export type Font = "Plex Sans" | "Plex Serif" | "Cascadia Mono" | (string & {});
+export type Align = "left" | "center" | "right";
+export type TextAlign = Align | "justify";
+
+/** What a run, or a paragraph or heading for its runs, may set. */
+export interface Look {
+    bold?: boolean;
+    italic?: boolean;
+    /** A line through the text. */
+    strikethrough?: boolean;
+    font?: Font;
+    /** Points. */
+    size?: number;
+    color?: Color;
+    /** A link, tagged Link, underlined; in the links' color unless the run gives its own. */
+    link?: string;
+    /** For a run in another language than the document's, so that a screen reader changes voice. */
+    language?: Language;
+}
+
+export interface Run extends Look {
+    text: string;
+}
+
+/** A string ("\n" breaks the line) or a list of runs. */
+export type Text = string | Run[];
+
+export interface Heading extends Look {
+    heading: Text;
+    level: 1 | 2 | 3 | 4 | 5 | 6;
+    align?: TextAlign;
+}
+
+export interface Paragraph extends Look {
+    paragraph: Text;
+    align?: TextAlign;
+    /** At most this many lines: the text cut with … where it would go on. */
+    maxLines?: number;
+}
+
+/** An item: a string, a list of runs, or the sub-list of the item before it. */
+export type ListItem = string | Run[] | ListItem[];
+
+interface ListBase {
+    list: ListItem[];
+    /** The space between the items, points: the list style's, or a fifth of the text's size, unless given. */
+    itemSpace?: number;
+}
+
+/** A list: bullets, or numbered from 1, or from its start. */
+export type List = (ListBase & { numbered?: false; start?: never }) | (ListBase & { numbered: true; start?: number });
+
+export interface Column {
+    /** A share of the table's width: 6, 1, 2, 2, or percentages. */
+    width?: number;
+    align?: Align;
+    /** The background of the column's rows (not the header's), such as a weekend's. */
+    background?: Color;
+}
+
+export type Row = Text[];
+
+export interface Table {
+    table: {
+        /** Every column has a width, or none has: then the widths are fitted to the text. */
+        columns?: (Column & { width: number })[] | (Column & { width?: never })[];
+        /** Required: the header cells, for screen readers. */
+        header: Row;
+        rows: Row[];
+        /** The totals, after the rows. */
+        footer?: Row[];
+        /**
+         * Drawn by BigTable, for thousands of rows: each cell one line of text (strings, not runs),
+         * numbers aligned right, columns fitted to their text or their widths' shares, the table set
+         * smaller (down to 8 points) and its last columns cut to fit the page, a field too wide cut
+         * with …; no footer rows, no align of the columns.
+         */
+        large?: boolean;
+        /** The least height of the rows (not the header's), points; or "fill": the rows share the room left on the page. */
+        rowHeight?: number | "fill";
+    };
+}
+
+interface ImageBase {
+    /** The id of the bytes given beside the JSON: PNG, JPEG or SVG. */
+    image: string;
+    /** Points. */
+    width?: number;
+    align?: Align;
+    /** As large as the room left on the page lets it be, in the middle of it; no width or align with it. */
+    fit?: "page";
+    /** With fit: "page", its page turned to landscape for a wide image, portrait for a tall one. */
+    turnPage?: boolean;
+}
+
+/** An image says what it shows (alt), or that it shows nothing to read (decorative). */
+export type Image = (ImageBase & { alt: string; decorative?: never }) | (ImageBase & { decorative: true; alt?: never });
+
+export interface Barcode {
+    barcode: string;
+    type: "qr" | "code128" | "ean13" | "upca";
+    /** Required: what the code holds, for screen readers. */
+    alt: string;
+    /** A QR code's error correction: L 7%, M 15% (the default), Q 25%, H 30% of it may be lost and still read. */
+    errorCorrection?: "L" | "M" | "Q" | "H";
+    width?: number;
+    align?: Align;
+}
+
+export interface Markdown {
+    markdown: string;
+}
+
+export interface PageBreak {
+    pageBreak: true;
+    /** The size and orientation of the pages from this one on; the margins stay the document's. */
+    page?: Omit<Page, "margins">;
+}
+
+/** What a column holds: no page break or columns; a table on one page, not large. */
+export type ColumnElement = Heading | Paragraph | List | Table | Image | Barcode | Markdown;
+
+interface ColumnOf {
+    content: ColumnElement[];
+}
+
+/** A row of columns, each a section, read column by column, never broken over pages. */
+export interface Columns {
+    /** Every column has a width (a share), or none has. */
+    columns: (ColumnOf & { width: number })[] | (ColumnOf & { width?: never })[];
+}
+
+export type Element = Heading | Paragraph | List | Table | Image | Barcode | Markdown | PageBreak | Columns;
+
+/** A page's header or footer: drawn on every page, skipped by screen readers. {page} and {pages} are filled in. */
+export type HeaderElement = Paragraph | Image | Barcode | Columns;
+
+export interface Style {
+    font?: Font;
+    size?: number;
+    color?: Color;
+    bold?: boolean;
+    italic?: boolean;
+    lineHeight?: number;
+    spaceAfter?: number;
+}
+
+export interface TableStyle {
+    font?: Font;
+    size?: number;
+    color?: Color;
+    spaceAfter?: number;
+    headerBackground?: Color;
+    lines?: Color;
+    stripe?: Color;
+    /** The header row's size, else the table's. */
+    headerSize?: number;
+    /** The header row's alignment, else its columns'. */
+    headerAlign?: Align;
+}
+
+export interface ListStyle extends Style {
+    /** The space between the items of every list, points. */
+    itemSpace?: number;
+}
+
+export interface Styles {
+    body?: Style;
+    heading1?: Style;
+    heading2?: Style;
+    heading3?: Style;
+    heading4?: Style;
+    heading5?: Style;
+    heading6?: Style;
+    list?: ListStyle;
+    table?: TableStyle;
+    link?: Style;
+    header?: Style;
+    footer?: Style;
+    /** Rows of columns: the space after each, points (else the space after their columns' last elements). */
+    columns?: { spaceAfter?: number };
+}
+
+export interface Page {
+    size?: "Letter" | "Legal" | "Tabloid" | "A3" | "A4" | "A5";
+    orientation?: "portrait" | "landscape";
+    /** Points: top, right, bottom, left. */
+    margins?: [number, number, number, number];
+}
+
+/** A file the document carries, as PDF/A-3's associated files. */
+export interface Attachment {
+    /** The id of its bytes, given in the files of the options. */
+    file: string;
+    /** Its file name, such as "invoice.xml": one of its own. */
+    name: string;
+    /** How it relates to the document: Unspecified unless given. */
+    relationship?: "Source" | "Data" | "Alternative" | "Supplement" | "Unspecified";
+    /** Such as "text/xml": by the extension of the name unless given. */
+    mediaType?: string;
+    /** What it is: its name unless given. */
+    description?: string;
+}
+
+/** A document of PDFjet's JSON: always PDF/UA-1 and PDF/A-3a. */
+export interface Document {
+    $schema?: string;
+    /** Required: read first by a screen reader. */
+    title: string;
+    /** Required: the document's language. */
+    language: Language;
+    page?: Page;
+    styles?: Styles;
+    header?: HeaderElement[];
+    footer?: HeaderElement[];
+    content: Element[];
+    attachments?: Attachment[];
+}
+
+export type Bytes = Uint8Array | ArrayBuffer | ArrayBufferView;
+
+/** A font's faces, each an .otf; one of them is enough for a font used in it alone. */
+export interface FontFaces {
+    regular?: Bytes;
+    bold?: Bytes;
+    italic?: Bytes;
+    boldItalic?: Bytes;
+}
+
+export interface Options {
+    /** The images, by the ids the document gives them. */
+    images?: Record<string, Bytes>;
+    /** The user's fonts by id: the bytes of one face (regular), or its faces. */
+    fonts?: Record<string, Bytes | FontFaces>;
+    /** The files the document attaches, by the ids its attachments give them. */
+    files?: Record<string, Bytes>;
+    /** The PDF signed as it is made: PDFjet Pro's module. */
+    sign?: SignOptions;
+}
+
+/**
+ * How a PDF is signed: PAdES baseline B-B, B-T, B-LT or B-LTA, /SubFilter
+ * /ETSI.CAdES.detached, by an incremental update. Give key or signer.
+ */
+export interface SignOptions {
+    /** The signer's certificate, then its CAs': PEM text, or DER bytes, or a list of either. */
+    certificates: string | Bytes | (string | Bytes)[];
+    /** The private key: unencrypted PKCS #8 PEM text ("-----BEGIN PRIVATE KEY-----"), or a WebCrypto CryptoKey. */
+    key?: string | CryptoKey;
+    /**
+     * Signs the data with the certificate's key, in place of key: a key
+     * service or a hardware module. RSA: PKCS #1 v1.5 (or RSASSA-PSS with
+     * rsaPss) of the data, hashed with hash; EC: ECDSA, DER or r and s.
+     */
+    signer?: (data: Uint8Array, hash: "SHA-256" | "SHA-384" | "SHA-512") => Promise<Bytes> | Bytes;
+    /** RSASSA-PSS, the salt as long as the digest, for an RSA key; PKCS #1 v1.5 without it. */
+    rsaPss?: boolean;
+    /** The digest algorithm; SHA-256 without it. */
+    digest?: "SHA-256" | "SHA-384" | "SHA-512";
+    reason?: string;
+    location?: string;
+    contactInfo?: string;
+    /** The name of the empty signature field to sign, or of the new field; Signature1 and so on without it. */
+    field?: string;
+    /** A visible field: its page index, from 0, ... */
+    page?: number;
+    /** ... and [x, y, width, height] in points from the top left corner of the page. Invisible on the first page without it. */
+    position?: [number, number, number, number];
+    /** The signing time the signature claims; now without it. */
+    signingTime?: Date;
+    /**
+     * The time stamp authority (RFC 3161) whose token makes the signature
+     * B-T: its URL; or { url, username, password, timeout }, the password
+     * over HTTPS only, the timeout in milliseconds (30,000 without it, 0
+     * for none); or a function that sends the request (the DER of a
+     * TimeStampReq) and returns the response.
+     */
+    timeStamp?: string | URL | TimeStampAuthority | ((request: Uint8Array) => Promise<Bytes> | Bytes);
+    /**
+     * The PAdES baseline level: B-B without timeStamp, B-T with it; B-LT
+     * adds the validation data of the signature (certificate chains, OCSP
+     * responses, CRLs) and B-LTA a document time stamp after it, both
+     * with timeStamp.
+     */
+    level?: "B-B" | "B-T" | "B-LT" | "B-LTA";
+    /** Where B-LT and B-LTA find the validation data. */
+    validation?: ValidationOptions;
+}
+
+/**
+ * The validation data of B-LT and B-LTA: what is given here is used first,
+ * and the rest fetched from the addresses in the certificates.
+ */
+export interface ValidationOptions {
+    /** Certificates of CAs that the chains lack, PEM or DER, or a list of either. */
+    certificates?: string | Bytes | (string | Bytes)[];
+    /** OCSP responses, DER. */
+    ocspResponses?: Bytes[];
+    /** CRLs, DER. */
+    crls?: Bytes[];
+    /** Whether to fetch what is not given: true without it. */
+    fetching?: boolean;
+    /** The timeout of each fetch in milliseconds: 30,000 without it, 0 for none. */
+    timeout?: number;
+}
+
+/** What the engine refuses, in words that say where: "content[2].table.rows[1]: 3 cells, and a header of 4". */
+export class PdfjetError extends Error {
+    name: "PdfjetError";
+}
+
+/** A time stamp authority reached over HTTP or HTTPS. */
+export interface TimeStampAuthority {
+    url: string | URL;
+    username?: string;
+    password?: string;
+    timeout?: number;
+}
+
+/** The PDF of the document. The document may be its JSON text. */
+export function pdf(document: Document | string, options?: Options): Promise<Uint8Array>;
+
+/** The PDF signed by an incremental update, PAdES B-B, B-T, B-LT or B-LTA: its bytes stay, the signature after them. PDFjet Pro's module. */
+export function sign(pdf: Bytes, options: SignOptions): Promise<Uint8Array>;
+
+/**
+ * Loads the WebAssembly module before the first pdf(), or from elsewhere:
+ * a URL, a Response, its bytes, or a WebAssembly.Module. Without it, the
+ * first pdf() loads pdfjet.wasm from beside this file.
+ */
+export function init(source?: string | URL | Response | BufferSource | WebAssembly.Module): Promise<void>;
