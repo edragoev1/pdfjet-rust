@@ -3,6 +3,11 @@
   "version": "1.0.3",
   "description": "Accessible PDFs from JSON, in WebAssembly: PDF/UA-1 and PDF/A-3a, tagged for screen readers. Node, Cloudflare Workers and browsers; for JavaScript and TypeScript, types included.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/edragoev1/pdfjet-rust.git",
+    "directory": "npm"
+  },
   "homepage": "https://pdfjet.com/javascript/index.html",
   "type": "module",
   "engines": {
