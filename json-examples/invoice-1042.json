@@ -5,8 +5,8 @@
 
   "styles": {
     "heading1": { "size": 22, "color": "#1f3a5f" },
-    "table": { "headerBackground": "#eef2f7", "lines": "#c8d0da", "spaceAfter": 24 },
-    "columns": { "spaceAfter": 24 }
+    "table": { "headerBackground": "#eef2f7", "lines": "#c8d0da", "spaceAfter": 48 },
+    "columns": { "spaceAfter": 48 }
   },
 
   "footer": [
