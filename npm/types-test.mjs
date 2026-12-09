@@ -28,12 +28,12 @@ for (const f of fs.readdirSync(examples).filter((f) => f.endsWith(".json"))) {
 // Lists numbered from their start, apart by their itemSpace
 ts += `export const calendar: Document = { title: "t", language: "en", styles: { table: { headerSize: 11, headerAlign: "center" }, columns: { spaceAfter: 22 } }, content: [{ columns: [{ content: [{ table: { header: ["a"], rows: [["1"]], columns: [{ width: 1, background: "#f3f5f8" }], rowHeight: 16 } }] }, { content: [{ table: { header: ["b"], rows: [["2"]], rowHeight: 16 } }] }] }, { table: { header: ["c"], rows: [["3"]], rowHeight: "fill" } }, { pageBreak: true, page: { size: "Tabloid", orientation: "landscape" } }, { image: "x", alt: "x", fit: "page", turnPage: true }, { barcode: "x", type: "qr", alt: "x", errorCorrection: "H" }, { paragraph: "x", maxLines: 1 }, { table: { header: ["d"], rows: [["4"]], large: true } }] };\n`;
 ts += `export const lists: Document = { title: "t", language: "en", styles: { list: { itemSpace: 6 } }, content: [{ list: ["a"], numbered: true, start: 4 }, { list: ["b"], itemSpace: 12 }] };\n`;
-ts += `export const p: Promise<Uint8Array> = pdf("{}", { images: { logo: new Uint8Array(1) }, fonts: { a: new Uint8Array(1), b: { bold: new ArrayBuffer(1) } } });\n`;
+ts += `export const p: Promise<Uint8Array<ArrayBuffer>> = pdf("{}", { images: { logo: new Uint8Array(1) }, fonts: { a: new Uint8Array(1), b: { bold: new ArrayBuffer(1) } } });\n`;
 // Signing: a key, a signer of a key service, each level, the validation data
 ts += `import { sign, type SignOptions } from "./index.js";\n`;
-ts += `export const s1: Promise<Uint8Array> = sign(new Uint8Array(1), { certificates: "pem", key: "pem", reason: "r", location: "l", contactInfo: "c", field: "F", page: 0, position: [72, 600, 200, 50], signingTime: new Date(), digest: "SHA-384" });\n`;
+ts += `export const s1: Promise<Uint8Array<ArrayBuffer>> = sign(new Uint8Array(1), { certificates: "pem", key: "pem", reason: "r", location: "l", contactInfo: "c", field: "F", page: 0, position: [72, 600, 200, 50], signingTime: new Date(), digest: "SHA-384" });\n`;
 ts += `export const s2: SignOptions = { certificates: [new Uint8Array(1), "pem"], signer: async (data, hash) => new Uint8Array(hash === "SHA-256" ? data.length : 0), rsaPss: true, timeStamp: { url: "https://tsa.example", username: "u", password: "p", timeout: 0 }, level: "B-LTA", validation: { certificates: "pem", ocspResponses: [new Uint8Array(1)], crls: [new ArrayBuffer(1)], fetching: false, timeout: 1000 } };\n`;
-ts += `export const s3: Promise<Uint8Array> = pdf("{}", { sign: { certificates: "pem", key: "pem", timeStamp: async (request) => request, level: "B-T" } });\n`;
+ts += `export const s3: Promise<Uint8Array<ArrayBuffer>> = pdf("{}", { sign: { certificates: "pem", key: "pem", timeStamp: async (request) => request, level: "B-T" } });\n`;
 
 const base = `{ title: "t", language: "en", content: [`;
 const WRONG = {

@@ -17,7 +17,7 @@ for archiving (PDF/A-3a). Every PDF, every time: there is nothing to turn on.
   them, with numbers and Latin words in it.
 - PNG, JPEG and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
 - Markdown, drawn as the rest of the document.
-- For JavaScript and TypeScript: the types come with it.
+- Typed for TypeScript: the types of the whole document come with it.
 
 **E-invoices** of ZUGFeRD, Factur-X and XRechnung, the Swiss QR-bill,
 hyphenation and **digital signatures** (PAdES, B-B to B-LTA, with WebCrypto
@@ -37,35 +37,39 @@ npm install @pdfjet/core
 
 ## A first PDF
 
-```js
-import { pdf } from "@pdfjet/core";
+```ts
+import { pdf, type Document } from "@pdfjet/core";
 import { writeFile } from "node:fs/promises";
 
-const bytes = await pdf({
+const document: Document = {
   title: "Hello",
   language: "en-US",
   content: [
     { heading: "Hello", level: 1 },
     { paragraph: "A PDF of PDF/UA-1 and PDF/A-3a, from a few lines of JSON." },
   ],
-});
-await writeFile("hello.pdf", bytes);
+};
+await writeFile("hello.pdf", await pdf(document));
 ```
 
 `pdf(document, options)` returns a `Promise<Uint8Array>`. The document may
 be an object or its JSON text.
+
+Typed as a `Document`, the document is checked as you write it: a missing
+`alt`, a misspelled `"justfy"`. Node 22.18 and later run a `.ts` file as
+it is, `node hello.ts`; on Node 20, `npx tsx hello.ts`.
 
 ## Cloudflare Workers
 
 The package has a build for Workers: Wrangler bundles its WebAssembly with
 the Worker, which is ready before the first request.
 
-```js
-import { pdf, PdfjetError } from "@pdfjet/core";
+```ts
+import { pdf, PdfjetError, type Document } from "@pdfjet/core";
 
 export default {
-  async fetch(request) {
-    const document = await request.json();
+  async fetch(request: Request): Promise<Response> {
+    const document = (await request.json()) as Document;
     try {
       const bytes = await pdf(document);
       return new Response(bytes, { headers: { "content-type": "application/pdf" } });
@@ -89,11 +93,12 @@ compatibility`: that is the package's code for Node, which a browser never
 runs, and the warning can be ignored. To load the module from elsewhere,
 call `init()` first:
 
-```js
+```ts
 import { init, pdf } from "@pdfjet/core";
 
 await init("/assets/pdfjet.wasm"); // a URL, a Response, bytes or a WebAssembly.Module
-const bytes = await pdf(document);
+const invoice = await (await fetch("/invoices/1042.json")).json();
+const bytes = await pdf(invoice);
 const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 ```
 
@@ -187,7 +192,7 @@ row of columns. An element's own properties win over its style.
 Images and your own fonts are given beside the document, by the names it
 uses:
 
-```js
+```ts
 const bytes = await pdf(document, {
   images: { logo: await readFile("logo.svg") },
   fonts: {
@@ -207,8 +212,8 @@ in. `"Plex Serif"` and Cascadia Mono's italics come with the package as
 files, to give as any font: the module stays smaller for the many
 documents that never use them.
 
-```js
-const serif = (face) => readFile(new URL(import.meta.resolve(`@pdfjet/core/fonts/IBMPlexSerif-${face}.otf`)));
+```ts
+const serif = (face: string) => readFile(new URL(import.meta.resolve(`@pdfjet/core/fonts/IBMPlexSerif-${face}.otf`)));
 const bytes = await pdf(document, {
   fonts: { "Plex Serif": { regular: await serif("Regular"), bold: await serif("Bold"),
                            italic: await serif("Italic"), boldItalic: await serif("BoldItalic") } },
@@ -226,7 +231,7 @@ is drawn as an empty box, and `pdf()` does not say so: look at the first
 PDF of a new language. Give the font for the whole document in `styles`,
 or for a paragraph or a run as its `font`:
 
-```js
+```ts
 const hebrew = { regular: await readFile("IBMPlexSansHebrew-Regular.otf"),
                  bold: await readFile("IBMPlexSansHebrew-Bold.otf") };
 const bytes = await pdf({
@@ -250,7 +255,7 @@ save it as RGB.
 A PDF/A-3 document can carry files: the data behind a table, the XML of an
 invoice. Give their bytes beside the document, as images:
 
-```js
+```ts
 const bytes = await pdf({
   title: "Sales, first quarter",
   language: "en-CA",
@@ -281,8 +286,8 @@ Arabic text, numbers are joined by a slash, a comma or a point, as
 follows, a hyphen between numbers after Arabic letters parts them, and
 2026-12-01 reads 01-12-2026.
 
-```js
-import { pdf } from "@pdfjet/core";
+```ts
+import { pdf, type Document } from "@pdfjet/core";
 import { readFile, writeFile } from "node:fs/promises";
 
 const arabic = {
@@ -290,7 +295,7 @@ const arabic = {
   bold: await readFile("IBMPlexSansArabic-Bold.otf"),
 };
 
-const document = {
+const document: Document = {
   title: "فاتورة رقم 2026/17",
   language: "ar",
   page: { size: "A4" },
@@ -327,11 +332,11 @@ elements, made by a function, a page break between them. Here in
 landscape, in Plex Serif, which comes with the package as files, each
 certificate with a QR code that leads to its record:
 
-```js
-import { pdf } from "@pdfjet/core";
+```ts
+import { pdf, type Document, type Element } from "@pdfjet/core";
 import { readFile, writeFile } from "node:fs/promises";
 
-const serif = (face) => readFile(new URL(import.meta.resolve(`@pdfjet/core/fonts/IBMPlexSerif-${face}.otf`)));
+const serif = (face: string) => readFile(new URL(import.meta.resolve(`@pdfjet/core/fonts/IBMPlexSerif-${face}.otf`)));
 
 const course = { name: "Accessible PDF Forms, a Workshop", date: "December 3, 2026", hours: 6 };
 const people = [
@@ -340,7 +345,7 @@ const people = [
   { id: "C-2026-0143", name: "Sofía Hernández" },
 ];
 
-const certificate = (person) => [
+const certificate = (person: { id: string; name: string }): Element[] => [
   { paragraph: "Certificate of Completion", align: "center", size: 14, color: "#2b5ea7" },
   { heading: person.name, level: 1, align: "center", size: 36 },
   { paragraph: [
@@ -360,7 +365,7 @@ const certificate = (person) => [
   ] },
 ];
 
-const document = {
+const document: Document = {
   title: `Certificates: ${course.name}`,
   language: "en-US",
   page: { size: "Letter", orientation: "landscape", margins: [150, 108, 72, 108] },
@@ -368,7 +373,8 @@ const document = {
     body: { font: "Plex Serif", spaceAfter: 40 },
     heading1: { font: "Plex Serif", spaceAfter: 28 },
   },
-  content: people.flatMap((person, i) => [...(i > 0 ? [{ pageBreak: true }] : []), ...certificate(person)]),
+  content: people.flatMap((person, i): Element[] =>
+    i === 0 ? certificate(person) : [{ pageBreak: true }, ...certificate(person)]),
 };
 
 const bytes = await pdf(document, {

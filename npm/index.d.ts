@@ -329,10 +329,10 @@ export interface TimeStampAuthority {
 }
 
 /** The PDF of the document. The document may be its JSON text. */
-export function pdf(document: Document | string, options?: Options): Promise<Uint8Array>;
+export function pdf(document: Document | string, options?: Options): Promise<Uint8Array<ArrayBuffer>>;
 
 /** The PDF signed by an incremental update, PAdES B-B, B-T, B-LT or B-LTA: its bytes stay, the signature after them. PDFjet Pro's module. */
-export function sign(pdf: Bytes, options: SignOptions): Promise<Uint8Array>;
+export function sign(pdf: Bytes, options: SignOptions): Promise<Uint8Array<ArrayBuffer>>;
 
 /**
  * Loads the WebAssembly module before the first pdf(), or from elsewhere:

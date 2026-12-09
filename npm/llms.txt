@@ -8,8 +8,8 @@
 npm install @pdfjet/core
 ```
 
-```js
-import { pdf, PdfjetError } from "@pdfjet/core";
+```ts
+import { pdf, PdfjetError, type Document } from "@pdfjet/core";
 ```
 
 ## Rules
@@ -25,14 +25,15 @@ import { pdf, PdfjetError } from "@pdfjet/core";
 9. **Look of the whole document in `styles`**, by fixed names: `body`, `heading1`…`heading6`, `list`, `table`, `link`, `header`, `footer` (`lineHeight`, `spaceAfter` only there). An element's own properties win.
 10. **Errors:** a wrong document throws `PdfjetError`, its message saying where and what: `content[2].table.rows[1]: 3 cells, and a header of 4`. Read it; do not retry the same document. Text in a script that needs shaping (Hindi, Bengali, Tamil, Khmer and others) is refused.
 11. **Cloudflare Workers:** import it the same way; Wrangler bundles the WebAssembly. **Browsers:** with a bundler, the same; without one, `await init(urlOfPdfjetWasm)` before `pdf()`.
+12. **TypeScript:** type the document, `const doc: Document = { ... }`, before passing it to `pdf()`. An object left untyped widens `"center"` to `string`, which `Document` refuses; typed, the editor checks every key and value as it is written. The types also export each part: `Element`, `Table`, `Image`, `Run`, `Options` and the rest. Node 22.18 and later run a `.ts` file as it is; on Node 20, `npx tsx`.
 
 ## An invoice
 
-```js
-import { pdf } from "@pdfjet/core";
+```ts
+import { pdf, type Document } from "@pdfjet/core";
 import { writeFile } from "node:fs/promises";
 
-const invoice = {
+const invoice: Document = {
   title: "Invoice 1042",
   language: "en-US",
   footer: [{ paragraph: "Acme Consulting · Page {page} of {pages}", align: "center", size: 8 }],
@@ -62,15 +63,15 @@ await writeFile("invoice.pdf", await pdf(invoice));
 
 ## A report with a logo, Markdown and a table
 
-```js
-import { pdf } from "@pdfjet/core";
+```ts
+import { pdf, type Document } from "@pdfjet/core";
 import { readFile, writeFile } from "node:fs/promises";
 
-const rows = [];
+const rows: string[][] = [];
 for (let month = 1; month <= 12; month++) {
   rows.push([`2026-${String(month).padStart(2, "0")}`, String(100 + month * 7), `$${(2400 + month * 160).toLocaleString("en-US")}.00`]);
 }
-const report = {
+const report: Document = {
   title: "Sales report 2026",
   language: "en-CA",
   styles: { body: { lineHeight: 1.4 }, table: { stripe: "#f5f7fa" } },
@@ -90,13 +91,15 @@ await writeFile("report.pdf", await pdf(report, { images: { logo } }));
 
 ## A refusal, read
 
-```js
+```ts
 import { pdf, PdfjetError } from "@pdfjet/core";
 import { readFile } from "node:fs/promises";
 
+// A document that comes as JSON text, from a request or a file, is checked as pdf() reads it
+const json = '{ "title": "Logo", "language": "en", "content": [{ "image": "logo" }] }';
 const logo = await readFile("logo.svg");
 try {
-  await pdf({ title: "Logo", language: "en", content: [{ image: "logo" }] }, { images: { logo } });
+  await pdf(json, { images: { logo } });
 } catch (e) {
   if (!(e instanceof PdfjetError)) throw e;
   console.log(e.message); // content[0]: an image needs its alt, or "decorative": true

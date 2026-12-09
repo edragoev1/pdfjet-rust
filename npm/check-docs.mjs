@@ -1,11 +1,14 @@
 // check-docs.mjs: the samples of llms.txt and README.md run against this
-// package, as check-llms.sh runs those of the other ports: each ```js block
-// that imports "@pdfjet/core" and makes a PDF, in a folder of its own with
-// the logo of ../../json-examples; each PDF it writes checked by veraPDF as
-// PDF/A-3a and PDF/UA-1. A block that needs files of your own (fonts,
-// images other than the logo) is not run: its name says so.
+// package, as check-llms.sh runs those of the other ports. Every ```ts block
+// is first checked by tsc against index.d.ts, as a user's editor checks it (a
+// block that is a part of a program has the imports and the document it
+// needs declared before it); then each that imports "@pdfjet/core" and makes
+// a PDF is run by node as a .ts file, in a folder of its own with the logo of
+// ../../json-examples, and each PDF it writes checked by veraPDF as PDF/A-3a
+// and PDF/UA-1. A block that needs files of your own (fonts, images other
+// than the logo) is not run: its name says so.
 //
-//   ./build.sh && node check-docs.mjs
+//   ./build.sh && node check-docs.mjs   # Node 22.18 or later
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,9 +25,42 @@ fs.symlinkSync(here, path.join(work, "node_modules/@pdfjet/core"));
 fs.writeFileSync(path.join(work, "package.json"), '{ "type": "module" }\n');
 let failed = 0;
 let ran = 0;
-for (const file of ["llms.txt", "README.md"]) {
+const docs = ["llms.txt", "README.md"].map((file) => {
     const text = fs.readFileSync(path.join(here, file), "utf8");
-    const blocks = [...text.matchAll(/```js\n([\s\S]*?)```/g)].map((m) => m[1]);
+    return { file, blocks: [...text.matchAll(/```ts\n([\s\S]*?)```/g)].map((m) => m[1]) };
+});
+
+// The types: every block a module of its own, compiled together
+const tsc = path.join(here, "node_modules/.bin/tsc");
+const typed = path.join(work, "types");
+fs.mkdirSync(typed);
+const given = [
+    'import { pdf, type Document } from "@pdfjet/core";',
+    'import { readFile } from "node:fs/promises";',
+    "declare const document: Document;",
+    "declare const invoice: Document;",
+    "",
+].join("\n");
+const names = [];
+for (const { file, blocks } of docs) {
+    for (const [i, block] of blocks.entries()) {
+        const name = `${file.replace(".", "-")}-${i + 1}.ts`;
+        const whole = /^import .* from "@pdfjet\/core";$/m.test(block);
+        fs.writeFileSync(path.join(typed, name), (whole ? "" : given) + block);
+        names.push(name);
+    }
+}
+try {
+    const flags = ["--noEmit", "--strict", "--module", "nodenext", "--target", "es2022", "--lib", "es2023,dom"];
+    const types = ["--types", "node", "--typeRoots", path.join(here, "node_modules/@types")];
+    execFileSync(tsc, [...flags, ...types, ...names], { cwd: typed, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    console.log(`PASS  types: ${names.length} blocks`);
+} catch (e) {
+    failed++;
+    console.log(`FAIL  types:\n${String(e.stdout).trim()}`);
+}
+
+for (const { file, blocks } of docs) {
     for (const [i, block] of blocks.entries()) {
         const name = `${file}#${i + 1}`;
         // Run: a block that imports the package and writes a PDF, or shows a
@@ -45,10 +81,10 @@ for (const file of ["llms.txt", "README.md"]) {
                 fs.copyFileSync(path.join(folder, otf), path.join(dir, otf));
             }
         }
-        fs.writeFileSync(path.join(dir, "sample.mjs"), block);
+        fs.writeFileSync(path.join(dir, "sample.ts"), block);
         let out;
         try {
-            out = execFileSync("node", ["sample.mjs"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+            out = execFileSync("node", ["sample.ts"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
         } catch (e) {
             failed++;
             console.log(`FAIL  ${name}: ${String(e.stderr).trim().split("\n").slice(-3).join(" ")}`);
@@ -57,7 +93,7 @@ for (const file of ["llms.txt", "README.md"]) {
         const pdfs = fs.readdirSync(dir).filter((f) => f.endsWith(".pdf"));
         if (pdfs.length === 0) {
             // A refusal: its message printed, as the comment of the block has it
-            const said = block.match(/\/\/ (.+)$/m)?.[1];
+            const said = [...block.matchAll(/\/\/ (.+)$/gm)].at(-1)?.[1];
             if (said && out.trim() === said.trim()) {
                 console.log(`PASS  ${name}: ${out.trim()}`);
             } else {
