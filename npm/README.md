@@ -57,8 +57,9 @@ await writeFile("hello.pdf", await pdf(document));
 be an object or its JSON text.
 
 Typed as a `Document`, the document is checked as you write it: a missing
-`alt`, a misspelled `"justfy"`. Node 22.18 and later run a `.ts` file as
-it is, `node hello.ts`; on Node 20, `npx tsx hello.ts`.
+`alt`, a misspelled `"justfy"`. The types need TypeScript 5.7 or later.
+Node 22.18 and later run a `.ts` file as it is, `node hello.ts`; on
+Node 20, `npx tsx hello.ts`.
 
 ## Cloudflare Workers
 
