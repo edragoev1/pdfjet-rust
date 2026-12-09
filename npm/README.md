@@ -1,10 +1,12 @@
 # @pdfjet/core
 
-Accessible PDFs from JSON, in WebAssembly. You describe the document,
-its headings, paragraphs, lists, tables, images and barcodes, and get back
-the bytes of a PDF that is tagged for screen readers (PDF/UA-1) and ready
-for archiving (PDF/A-3a). Every PDF, every time: there is nothing to turn on.
+Accessible PDFs from JSON, for TypeScript and JavaScript, in WebAssembly.
+You describe the document, its headings, paragraphs, lists, tables, images
+and barcodes, and get back the bytes of a PDF that is tagged for screen
+readers (PDF/UA-1) and ready for archiving (PDF/A-3a). Every PDF, every time: there is nothing to turn on.
 
+- Typed for TypeScript: the types of the whole document come with it, so
+  the editor checks a document as you write it.
 - One file of WebAssembly, fonts included: about 1.4 MB compressed, no
   dependencies, nothing to install on the server.
 - Node (20 or later), Bun, Deno, Cloudflare Workers and browsers, with the
@@ -17,7 +19,6 @@ for archiving (PDF/A-3a). Every PDF, every time: there is nothing to turn on.
   them, with numbers and Latin words in it.
 - PNG, JPEG and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
 - Markdown, drawn as the rest of the document.
-- Typed for TypeScript: the types of the whole document come with it.
 
 **E-invoices** of ZUGFeRD, Factur-X and XRechnung, the Swiss QR-bill,
 hyphenation and **digital signatures** (PAdES, B-B to B-LTA, with WebCrypto

@@ -1,6 +1,6 @@
 # @pdfjet/core
 
-> @pdfjet/core makes accessible PDFs from JSON, in WebAssembly, in Node, Cloudflare Workers and browsers: every PDF tagged for screen readers (PDF/UA-1) and archival (PDF/A-3a). Headings, paragraphs of styled runs, lists, tables that flow over pages, images (PNG, JPEG, SVG), barcodes (QR, Code 128, EAN-13, UPC-A), Markdown, columns, headers and footers, embedded fonts, right to left text. No dependencies. This file is for AI coding assistants: the rules below are where code written without reading the examples goes wrong.
+> @pdfjet/core makes accessible PDFs from JSON, for TypeScript and JavaScript, in WebAssembly, in Node, Cloudflare Workers and browsers: every PDF tagged for screen readers (PDF/UA-1) and archival (PDF/A-3a). Headings, paragraphs of styled runs, lists, tables that flow over pages, images (PNG, JPEG, SVG), barcodes (QR, Code 128, EAN-13, UPC-A), Markdown, columns, headers and footers, embedded fonts, right to left text. No dependencies. This file is for AI coding assistants: the rules below are where code written without reading the examples goes wrong.
 
 ## Install
 

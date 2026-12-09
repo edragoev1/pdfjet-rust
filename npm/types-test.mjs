@@ -66,6 +66,27 @@ const compiles = (name, source) => {
 let failed = 0;
 const [ok, why] = compiles("examples", ts);
 ok ? console.log("PASS  the examples compile") : (console.log(`FAIL  the examples:\n${why}`), failed++);
+// The types in each place they are used, without skipLibCheck: Node's
+// alone (no DOM: no WebAssembly, CryptoKey only a value) and the DOM's;
+// and the PDF's bytes taken by a Response and a Blob with no cast, which a
+// plain Uint8Array is not since TypeScript 5.7 (1.0.5)
+const node = ["--types", "node", "--typeRoots", path.join(here, "node_modules/@types")];
+const places = {
+    "node-without-dom": [["--lib", "es2023", ...node], "export const r = async () => new Response(await p);\n"],
+    "dom": [["--lib", "es2023,dom"], "export const r = async () => [new Response(await p), new Blob([await p])];\n"],
+};
+for (const [name, [flags, use]] of Object.entries(places)) {
+    const file = path.join(work, `${name}.ts`);
+    fs.writeFileSync(file, `import { pdf } from "./index.js";\nconst p = pdf("{}");\n${use}`);
+    try {
+        execFileSync(tsc, ["--noEmit", "--strict", "--target", "es2022", "--module", "nodenext", ...flags, file],
+            { stdio: "pipe" });
+        console.log(`PASS  ${name}: the types compile, the bytes taken as they are`);
+    } catch (e) {
+        console.log(`FAIL  ${name}:\n${String(e.stdout)}`);
+        failed++;
+    }
+}
 for (const [name, doc] of Object.entries(WRONG)) {
     const [ok] = compiles(name, `${head}export const d: Document = ${doc};\n`);
     ok ? (console.log(`FAIL  ${name}: compiles`), failed++) : console.log(`PASS  ${name}: a type error`);

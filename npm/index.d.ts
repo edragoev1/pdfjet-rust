@@ -228,6 +228,18 @@ export interface Document {
     attachments?: Attachment[];
 }
 
+// A WebCrypto key, of the DOM's types or of Node's (node:crypto's
+// webcrypto, whose KeyUsage differs): signing hands it to WebCrypto as given
+interface WebCryptoKey {
+    readonly type: string;
+    readonly algorithm: { readonly name: string };
+    readonly usages: readonly string[];
+}
+// A compiled WebAssembly.Module, as the project's own types have it: the
+// DOM's or a Worker's; never in Node's, whose lib has no WebAssembly
+type WasmModule = typeof globalThis extends { WebAssembly: { Module: abstract new (...args: never[]) => infer M } }
+    ? M : never;
+
 export type Bytes = Uint8Array | ArrayBuffer | ArrayBufferView;
 
 /** A font's faces, each an .otf; one of them is enough for a font used in it alone. */
@@ -257,7 +269,7 @@ export interface SignOptions {
     /** The signer's certificate, then its CAs': PEM text, or DER bytes, or a list of either. */
     certificates: string | Bytes | (string | Bytes)[];
     /** The private key: unencrypted PKCS #8 PEM text ("-----BEGIN PRIVATE KEY-----"), or a WebCrypto CryptoKey. */
-    key?: string | CryptoKey;
+    key?: string | WebCryptoKey;
     /**
      * Signs the data with the certificate's key, in place of key: a key
      * service or a hardware module. RSA: PKCS #1 v1.5 (or RSASSA-PSS with
@@ -339,4 +351,6 @@ export function sign(pdf: Bytes, options: SignOptions): Promise<Uint8Array<Array
  * a URL, a Response, its bytes, or a WebAssembly.Module. Without it, the
  * first pdf() loads pdfjet.wasm from beside this file.
  */
-export function init(source?: string | URL | Response | BufferSource | WebAssembly.Module): Promise<void>;
+export function init(
+    source?: string | URL | Response | ArrayBuffer | ArrayBufferView | WasmModule,
+): Promise<void>;
