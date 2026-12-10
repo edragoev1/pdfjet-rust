@@ -354,3 +354,106 @@ export function sign(pdf: Bytes, options: SignOptions): Promise<Uint8Array<Array
 export function init(
     source?: string | URL | Response | ArrayBuffer | ArrayBufferView | WasmModule,
 ): Promise<void>;
+
+// The builder: a document a step at a time, the same Document underneath.
+
+/** A string, a run, or strings and runs: "Pay by ", bold("15 January"), "." */
+export type BuilderText = string | Run | (string | Run)[];
+
+/** A cell: text, or a number written as it is (money is formatted by the program). */
+export type Cell = BuilderText | number;
+
+/** An item: text; an array that holds a run is one item's text, any other the sub-list of the item before. */
+export type BuilderListItem = string | Run | (string | Run)[] | BuilderListItem[];
+
+/** A run of text with a look: bold, italic, a font, a size, a color, a link. */
+export function run(text: string | Run, look?: Look): Run;
+export function bold(text: string | Run): Run;
+export function italic(text: string | Run): Run;
+export function link(text: string | Run, url: string): Run;
+export function color(text: string | Run, value: Color): Run;
+
+export type HeadingOptions = Look & { align?: TextAlign };
+export type ParagraphOptions = Look & { align?: TextAlign; maxLines?: number };
+export type ListOptions = { itemSpace?: number }
+    & ({ numbered?: false; start?: never } | { numbered: true; start?: number });
+export type ImageOptions = ({ alt: string; decorative?: never } | { decorative: true; alt?: never }) & {
+    width?: number;
+    align?: Align;
+    fit?: "page";
+    turnPage?: boolean;
+};
+export type BarcodeOptions = { alt: string; errorCorrection?: "L" | "M" | "Q" | "H"; width?: number; align?: Align };
+export type TableOptions = {
+    /** A share of the width for each column: 6, 1, 2, 2. */
+    widths?: number[];
+    /** The alignment of each column. */
+    align?: (Align | undefined)[];
+    /** The background of each column's rows. */
+    background?: (Color | undefined)[];
+    large?: boolean;
+    rowHeight?: number | "fill";
+};
+export type AttachOptions = Omit<Attachment, "file" | "name">;
+
+/** A table's rows and totals, added a row at a time. */
+export interface TableBuilder {
+    row(...cells: Cell[]): this;
+    /** A row of the totals, after the rows. */
+    footer(...cells: Cell[]): this;
+}
+
+/** What a column holds. */
+export interface ColumnContent {
+    heading(text: BuilderText, level?: Heading["level"], options?: HeadingOptions): this;
+    paragraph(text: BuilderText, options?: ParagraphOptions): this;
+    list(items: BuilderListItem[], options?: ListOptions): this;
+    table(header: Cell[], options?: Omit<TableOptions, "large">): TableBuilder;
+    image(bytes: Bytes, options: ImageOptions): this;
+    barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
+    markdown(text: string): this;
+    add(element: ColumnElement): this;
+}
+
+/** A row of columns: column() adds the next one, to fill. */
+export interface ColumnsBuilder {
+    column(): ColumnContent;
+}
+
+/** What a page's header or footer holds: "{page}" and "{pages}" are filled in. */
+export interface HeaderContent {
+    paragraph(text: BuilderText, options?: ParagraphOptions): this;
+    image(bytes: Bytes, options: ImageOptions): this;
+    barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
+    columns(widths?: number[]): ColumnsBuilder;
+    add(element: HeaderElement): this;
+}
+
+/** A document built a step at a time; pdf() makes it. The images, fonts and files are given as bytes. */
+export class DocumentBuilder {
+    constructor(init: Omit<Document, "content" | "header" | "footer" | "attachments">);
+    readonly header: HeaderContent;
+    readonly footer: HeaderContent;
+    heading(text: BuilderText, level?: Heading["level"], options?: HeadingOptions): this;
+    paragraph(text: BuilderText, options?: ParagraphOptions): this;
+    list(items: BuilderListItem[], options?: ListOptions): this;
+    table(header: Cell[], options?: TableOptions): TableBuilder;
+    image(bytes: Bytes, options: ImageOptions): this;
+    barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
+    markdown(text: string): this;
+    /** A row of columns, each a share of the width if widths are given. */
+    columns(widths?: number[]): ColumnsBuilder;
+    pageBreak(page?: PageBreak["page"]): this;
+    /** Any element as an object: the two styles mix. */
+    add(element: Element): this;
+    /** A font of one's own, used by its id in font. */
+    font(id: string, bytes: Bytes | FontFaces): this;
+    /** A file the document carries, such as an e-invoice's XML. */
+    attach(bytes: Bytes, name: string, options?: AttachOptions): this;
+    /** The document and the options of pdf(document, options), the options given included. */
+    build(options?: Options): { document: Document; options: Options };
+    /** The PDF. The options as pdf()'s, such as sign with PDFjet Pro. */
+    pdf(options?: Options): Promise<Uint8Array<ArrayBuffer>>;
+    /** The Document, so that JSON.stringify sends it. */
+    toJSON(): Document;
+}

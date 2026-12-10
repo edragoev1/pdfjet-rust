@@ -2,8 +2,10 @@
 // module is loaded at the first pdf(); init() loads it sooner, or from
 // elsewhere (a URL, a Response, bytes, a WebAssembly.Module).
 import { PdfjetError, ready, restarted, setModule, sign as signPdf, write } from "./core.js";
+import { BaseBuilder } from "./builder.js";
 
 export { PdfjetError };
+export { bold, color, italic, link, run } from "./builder.js";
 
 let loading = null;
 
@@ -69,4 +71,12 @@ export async function sign(pdfBytes, options) {
     if (restarted()) await restarted();
     if (!ready() || loading) await init();
     return signPdf(pdfBytes, options);
+}
+
+/** A document built a step at a time: heading, paragraph, table, image... then pdf(). */
+export class DocumentBuilder extends BaseBuilder {
+    pdf(options) {
+        const built = this.build(options);
+        return pdf(built.document, built.options);
+    }
 }

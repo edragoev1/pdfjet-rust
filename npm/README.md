@@ -28,7 +28,7 @@ place of this one, with the same `pdf()` and a `sign()`. See
 
 PDFjet has made PDFs since 2001, in Java, C#, Go and Swift. This package is
 its engine in Rust, compiled to WebAssembly, with an API of its own: a
-document is JSON.
+document built a step at a time, or written as JSON.
 
 ## Install
 
@@ -37,6 +37,19 @@ npm install @pdfjet/core
 ```
 
 ## A first PDF
+
+```ts
+import { DocumentBuilder } from "@pdfjet/core";
+import { writeFile } from "node:fs/promises";
+
+const doc = new DocumentBuilder({ title: "Hello", language: "en-US" });
+doc.heading("Hello");
+doc.paragraph("A PDF of PDF/UA-1 and PDF/A-3a, built a step at a time.");
+await writeFile("hello.pdf", await doc.pdf());
+```
+
+The builder adds one element a step: type `doc.` and the editor lists
+them. It makes a document of JSON underneath, which `pdf()` takes as it is:
 
 ```ts
 import { pdf, type Document } from "@pdfjet/core";
@@ -53,6 +66,9 @@ const document: Document = {
 await writeFile("hello.pdf", await pdf(document));
 ```
 
+The two styles mix: `doc.add({ paragraph: "..." })` adds an element as an
+object.
+
 `pdf(document, options)` returns a `Promise<Uint8Array>`. The document may
 be an object or its JSON text.
 
@@ -60,6 +76,88 @@ Typed as a `Document`, the document is checked as you write it: a missing
 `alt`, a misspelled `"justfy"`. The types need TypeScript 5.7 or later.
 Node 22.18 and later run a `.ts` file as it is, `node hello.ts`; on
 Node 20, `npx tsx hello.ts`.
+
+## An invoice from your data
+
+A program's data, a loop for the rows, an `if` for what is not always
+there:
+
+```ts
+import { DocumentBuilder, bold, italic, link } from "@pdfjet/core";
+import { readFile, writeFile } from "node:fs/promises";
+
+const order = {
+  number: "1042",
+  date: "December 1, 2026",
+  customer: "Northwind Traders Ltd.\n45 Harbour Road\nHalifax NS B3H 2Y9",
+  lines: [
+    { name: "Workshop: accessible PDF forms", hours: 6, rate: 120 },
+    { name: "Form templates, design and review", hours: 4, rate: 120 },
+  ],
+  notes: "Thank you for your business!",
+  payUrl: "https://acme.example/pay/1042",
+};
+const money = (n: number) => `$${n.toFixed(2)}`;
+const total = order.lines.reduce((sum, line) => sum + line.hours * line.rate, 0);
+
+const doc = new DocumentBuilder({ title: `Invoice ${order.number}`, language: "en-US" });
+doc.footer.paragraph("Acme Consulting · Page {page} of {pages}", { align: "center", size: 8 });
+
+const top = doc.columns([3, 2]);
+top.column()
+  .image(await readFile("logo.svg"), { alt: "Acme Consulting", width: 170 })
+  .paragraph("120 King Street West\nToronto ON M5H 1A1");
+top.column()
+  .heading(`Invoice ${order.number}`, 1, { align: "right" })
+  .paragraph([bold("Date: "), order.date], { align: "right" });
+
+doc.heading("Bill to", 2).paragraph(order.customer);
+
+const table = doc.table(["Description", "Hours", "Rate", "Amount"],
+  { widths: [6, 1, 2, 2], align: ["left", "right", "right", "right"] });
+for (const line of order.lines) {
+  table.row(line.name, line.hours, money(line.rate), money(line.hours * line.rate));
+}
+table.footer("", "", bold("Total"), bold(money(total)));
+
+if (order.notes) {
+  doc.paragraph(order.notes, { italic: true });
+}
+doc.paragraph(["Pay online: ", link("acme.example/pay/1042", order.payUrl), italic(" (card or bank)")]);
+doc.barcode(order.payUrl, "qr", { alt: "QR code: link to pay this invoice online", width: 72 });
+
+await writeFile(`invoice-${order.number}.pdf`, await doc.pdf());
+```
+
+- **Text** is a string, or strings and runs: `["Date: ", bold("1 May")]`;
+  `bold`, `italic`, `link(text, url)`, `color(text, "#c00")` and
+  `run(text, { size: 9, font: "Cascadia Mono" })` make the runs.
+- **Images, fonts and attached files** are given as bytes where they are
+  used: `doc.image(bytes, { alt })`, `doc.font("Brand", bytes)`,
+  `doc.attach(bytes, "invoice.xml")`. The same bytes twice are one image
+  in the PDF.
+- **A cell** is text or a number, written as it is; money is yours to
+  format, as only your program knows the currency.
+- **Tables** return a part to fill: `row(...cells)`, `footer(...cells)`
+  for the totals. **Columns** too: `column()` returns one, with the same
+  methods, chained.
+- `doc.pdf(options)` takes `pdf()`'s options, such as `sign` with PDFjet
+  Pro. `doc.build()` returns `{ document, options }`;
+  `JSON.stringify(doc)` is the document, to send to a Worker.
+
+| Method | Adds |
+|---|---|
+| `heading(text, level?, options?)` | a heading, level 1 unless given |
+| `paragraph(text, options?)` | a paragraph: `align`, `maxLines`, `bold`, `size`, `color`... |
+| `list(items, options?)` | a list; an array of items is the sub-list of the item before it; `numbered`, `start` |
+| `table(header, options?)` | a table: `widths`, `align`, `background` per column; `large`, `rowHeight` |
+| `columns(widths?)` | a row of columns, read one after the other |
+| `image(bytes, options)` | PNG, JPEG or SVG: `alt`, or `decorative: true` |
+| `barcode(value, type, options)` | `"qr"`, `"code128"`, `"ean13"` or `"upca"`, with its `alt` |
+| `markdown(text)` | Markdown, drawn as the rest of the document |
+| `pageBreak(page?)` | a new page, its size or orientation changed if given |
+| `header`, `footer` | on every page: `paragraph`, `image`, `barcode`, `columns` |
+| `add(element)` | any element, as an object |
 
 ## Cloudflare Workers
 

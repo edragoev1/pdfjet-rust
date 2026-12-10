@@ -6,7 +6,7 @@
   "excludeFolders": ["src", "tests", "testdata", "fuzz", "examples", "json-examples", "json-schema", "third-party", "fonts", "node_modules"],
   "excludeFiles": ["THIRD-PARTY-NOTICES.txt", "FONTS.txt", "CHANGELOG.md", "LICENSE"],
   "rules": [
-    "pdf(document, options) is async and returns a Uint8Array: const bytes = await pdf(doc). The document is one JSON object; there is no builder and nothing to close.",
+    "pdf(document, options) is async and returns a Uint8Array: const bytes = await pdf(doc). The document is one JSON object, written as an object or made by DocumentBuilder (doc.heading, doc.paragraph, doc.table(header).row(...cells), then await doc.pdf()); there is nothing to close.",
     "title and language are required; every image and barcode needs alt (or decorative: true on an image), and every table a header.",
     "There are no coordinates: content is a flow of elements over as many pages as they take; use columns to place elements side by side.",
     "Images and fonts are bytes given in options by name, never paths or URLs in the JSON: { image: \"logo\", alt: \"...\" } with pdf(doc, { images: { logo: bytes } }).",

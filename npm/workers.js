@@ -2,8 +2,10 @@
 // bundles a .wasm, and ready before the first request.
 import wasm from "./pdfjet.wasm";
 import { PdfjetError, restarted, setModule, sign as signPdf, write } from "./core.js";
+import { BaseBuilder } from "./builder.js";
 
 export { PdfjetError };
+export { bold, color, italic, link, run } from "./builder.js";
 
 setModule(new WebAssembly.Instance(wasm, {}), wasm);
 
@@ -27,4 +29,12 @@ export async function pdf(document, options) {
 export async function sign(pdfBytes, options) {
     if (restarted()) await restarted();
     return signPdf(pdfBytes, options);
+}
+
+/** A document built a step at a time: heading, paragraph, table, image... then pdf(). */
+export class DocumentBuilder extends BaseBuilder {
+    pdf(options) {
+        const built = this.build(options);
+        return pdf(built.document, built.options);
+    }
 }

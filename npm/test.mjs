@@ -10,7 +10,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { pdf, PdfjetError } from "./index.js";
+import { isDeepStrictEqual } from "node:util";
+import { bold, DocumentBuilder, italic as italicRun, link, pdf, PdfjetError } from "./index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const examples = path.join(here, "../json-examples");
@@ -251,6 +252,87 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     const file = path.join(work, "after-stopped.pdf");
     fs.writeFileSync(file, after);
     verapdf("after-stopped", file);
+}
+
+// The builder: invoice-1042 built a step at a time is the same document as
+// its JSON (the logo's id aside, which the builder gives), and its PDF passes
+{
+    const logo = fs.readFileSync(path.join(examples, "logo.svg"));
+    const doc = new DocumentBuilder({
+        title: "Invoice 1042",
+        language: "en-US",
+        page: { size: "Letter", margins: [54, 54, 54, 54] },
+        styles: {
+            heading1: { size: 22, color: "#1f3a5f" },
+            table: { headerBackground: "#eef2f7", lines: "#c8d0da", spaceAfter: 48 },
+            columns: { spaceAfter: 48 },
+        },
+    });
+    doc.footer.paragraph("Acme Consulting · billing@acme.example · Page {page} of {pages}",
+        { align: "center", size: 8, color: "#666666" });
+    const top = doc.columns([3, 2]);
+    top.column().image(logo, { alt: "Acme Consulting", width: 170 })
+        .paragraph("120 King Street West\nToronto ON M5H 1A1\nbilling@acme.example");
+    top.column().heading("Invoice 1042", 1, { align: "right" })
+        .paragraph([bold("Date: "), "December 1, 2026\n", bold("Due: "), "December 31, 2026"], { align: "right" });
+    const parties = doc.columns([3, 2]);
+    parties.column().heading("Bill to", 2)
+        .paragraph("Northwind Traders Ltd.\n45 Harbour Road\nHalifax NS B3H 2Y9\naccounts@northwind.example");
+    parties.column().heading("Terms", 2, { align: "right" })
+        .paragraph("Net 30, in Canadian dollars\nHST no. 12345 6789 RT0001", { align: "right" });
+    const table = doc.table(["Description", "Hours", "Rate", "Amount"],
+        { widths: [6, 1, 2, 2], align: [undefined, "right", "right", "right"] });
+    table.row("Workshop: accessible PDF forms", 6, "$120.00", "$720.00");
+    table.row("Form templates, design and review", 4, "$120.00", "$480.00");
+    table.row(["Travel to Halifax ", italicRun("(receipts attached)")], "", "", "$310.50");
+    table.footer("", "", "Subtotal", "$1,510.50");
+    table.footer("", "", "HST 13%", "$196.37");
+    table.footer("", "", bold("Total (CAD)"), bold("$1,706.87"));
+    const pay = doc.columns([4, 1]);
+    pay.column().heading("How to pay", 2).list([
+        "Bank transfer to Acme Consulting\naccount 1234567, transit 00012, institution 004",
+        ["Or pay online: ", link("acme.example/pay/1042", "https://acme.example/pay/1042")],
+    ]);
+    pay.column().barcode("https://acme.example/pay/1042", "qr",
+        { alt: "QR code: link to pay invoice 1042 online", width: 72, align: "right" });
+    doc.paragraph("Thank you for your business!", { italic: true });
+
+    const json = JSON.parse(fs.readFileSync(path.join(examples, "invoice-1042.json"), "utf8"));
+    json.content[0].columns[0].content[0].image = "image-1";
+    const built = doc.build();
+    isDeepStrictEqual(built.document, json)
+        ? pass("builder: invoice-1042 the same document as its JSON")
+        : fail("builder", `differs:\n${JSON.stringify(built.document)}\n${JSON.stringify(json)}`);
+    built.options.images?.["image-1"] === logo ? pass("builder: the logo's bytes given by its id") : fail("builder", "no logo");
+    const file = path.join(work, "builder-invoice.pdf");
+    fs.writeFileSync(file, await doc.pdf());
+    verapdf("builder-invoice", file);
+
+    // The same bytes, one image; fonts and files given with the options passed
+    const b = new DocumentBuilder({ title: "t", language: "en" });
+    b.header.image(logo, { decorative: true });
+    b.image(logo, { alt: "Logo" }).paragraph("x");
+    const plex = fs.readFileSync(path.join(here, "fonts", fs.readdirSync(path.join(here, "fonts"))
+        .find((f) => f.endsWith(".otf"))));
+    b.font("Mine", plex).attach(new TextEncoder().encode("<x/>"), "data.xml", { relationship: "Data" });
+    const o = b.build({ images: { other: logo } }).options;
+    Object.keys(o.images).join() === "other,image-1" && o.fonts.Mine === plex && o.files["file-1"]
+        && b.toJSON().attachments[0].file === "file-1"
+        ? pass("builder: one id for the same bytes; fonts and files given")
+        : fail("builder: ids", JSON.stringify(Object.keys(o.images)));
+    const file2 = path.join(work, "builder-attach.pdf");
+    fs.writeFileSync(file2, await b.pdf());
+    verapdf("builder-attach", file2);
+
+    // What the engine refuses, refused the same: a row longer than the header
+    try {
+        const r = new DocumentBuilder({ title: "t", language: "en" });
+        r.table(["a"]).row("1", "2");
+        await r.pdf();
+        fail("builder: long row", "made");
+    } catch (e) {
+        e instanceof PdfjetError ? pass(`builder: long row refused: ${e.message}`) : fail("builder: long row", e.message);
+    }
 }
 
 fs.rmSync(work, { recursive: true });

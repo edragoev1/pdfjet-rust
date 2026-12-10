@@ -1,6 +1,6 @@
 {
   "name": "@pdfjet/core",
-  "version": "1.0.5",
+  "version": "1.0.7",
   "description": "Accessible PDFs from JSON, for TypeScript and JavaScript: PDF/UA-1 and PDF/A-3a, tagged for screen readers. WebAssembly, in Node, Cloudflare Workers and browsers; the types of the whole document included.",
   "license": "MIT",
   "repository": {
@@ -32,6 +32,7 @@
     "workers.js",
     "pro.js",
     "core.js",
+    "builder.js",
     "index.d.ts",
     "pdfjet.wasm",
     "pdfjet.schema.json",

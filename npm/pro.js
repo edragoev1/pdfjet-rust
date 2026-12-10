@@ -3,8 +3,10 @@
 // Cloudflare Workers the core's .wasm then stays out of the bundle; anywhere
 // else it is simply never loaded.
 import { PdfjetError, ready, restarted, setModule, sign as signPdf, write } from "./core.js";
+import { BaseBuilder } from "./builder.js";
 
 export { PdfjetError };
+export { bold, color, italic, link, run } from "./builder.js";
 
 let loading = null;
 
@@ -57,4 +59,12 @@ export async function sign(pdfBytes, options) {
         await loading;
     }
     return signPdf(pdfBytes, options);
+}
+
+/** A document built a step at a time: heading, paragraph, table, image... then pdf(). */
+export class DocumentBuilder extends BaseBuilder {
+    pdf(options) {
+        const built = this.build(options);
+        return pdf(built.document, built.options);
+    }
 }

@@ -103,6 +103,50 @@ for (const [name, options] of Object.entries(WRONG_SIGN)) {
     const [ok] = compiles(name, `import type { SignOptions } from "./index.js";\nexport const s: SignOptions = ${options};\n`);
     ok ? (console.log(`FAIL  ${name}: compiles`), failed++) : console.log(`PASS  ${name}: a type error`);
 }
+// The builder: the invoice of the README compiles; what a Document refuses,
+// the builder refuses too, and a header, a footer or a column offers only
+// what it may hold
+const builderHead = `import { DocumentBuilder, bold, italic, link, color, run, type Document } from "./index.js";
+const b = new DocumentBuilder({ title: "t", language: "en" });
+const bytes = new Uint8Array(1);
+`;
+const builder = builderHead + `const money = (n: number) => "$" + n.toFixed(2);
+b.header.image(bytes, { alt: "Logo", width: 120 });
+b.footer.paragraph("Page {page} of {pages}", { align: "center" }).columns([1, 1]).column().paragraph("x");
+b.heading("Invoice").heading(["A ", italic("b")], 2, { color: "#123456" });
+b.paragraph(["Date: ", bold("1 May")]).paragraph(color("red", "#c00"), { maxLines: 2 });
+const parties = b.columns([1, 1]);
+parties.column().heading("From", 2).paragraph("Acme").list(["a", ["b"]]).table(["x"]).row(1);
+const t = b.table(["Item", "Qty", "Price"], { widths: [6, 1, 2], align: [undefined, "right", "right"] });
+for (const l of [{ name: "x", qty: 1, price: 2 }]) t.row(l.name, l.qty, money(l.price));
+t.footer("", bold("Total"), money(2));
+b.list(["a", ["b", "c"], [bold("d"), " e"]], { numbered: true, start: 3 });
+b.image(bytes, { decorative: true }).barcode("x", "qr", { alt: "Pay", errorCorrection: "H" });
+b.markdown("# x").pageBreak({ orientation: "landscape" }).add({ paragraph: "plain" });
+b.font("Mine", { regular: bytes, bold: bytes }).attach(bytes, "invoice.xml", { relationship: "Alternative" });
+b.paragraph([run("x", { font: "Mine", size: 9 }), link("here", "https://pdfjet.com")]);
+export const pdfBytes: Promise<Uint8Array<ArrayBuffer>> = b.pdf();
+export const built: { document: Document } = b.build({ images: {} });
+export const json: string = JSON.stringify(b);
+`;
+const [bok, bwhy] = compiles("builder", builder);
+bok ? console.log("PASS  the builder compiles") : (console.log(`FAIL  the builder:\n${bwhy}`), failed++);
+const WRONG_BUILDER = {
+    "builder-no-title": `new DocumentBuilder({ language: "en" });`,
+    "builder-image-without-alt": `b.image(bytes, { width: 10 });`,
+    "builder-alt-and-decorative": `b.image(bytes, { alt: "a", decorative: true });`,
+    "builder-barcode-without-alt": `b.barcode("x", "qr", {});`,
+    "builder-level-7": `b.heading("h", 7);`,
+    "builder-start-not-numbered": `b.list(["a"], { start: 4 });`,
+    "builder-heading-in-header": `b.header.heading("h");`,
+    "builder-page-break-in-column": `b.columns().column().pageBreak();`,
+    "builder-large-table-in-column": `b.columns().column().table(["a"], { large: true });`,
+    "builder-cell-object": `b.table(["a"]).row({ x: 1 });`,
+};
+for (const [name, line] of Object.entries(WRONG_BUILDER)) {
+    const [ok] = compiles(name, builderHead + line + "\n");
+    ok ? (console.log(`FAIL  ${name}: compiles`), failed++) : console.log(`PASS  ${name}: a type error`);
+}
 fs.rmSync(work, { recursive: true });
 console.log(failed === 0 ? "All pass." : `${failed} failed.`);
 process.exit(failed === 0 ? 0 : 1);
