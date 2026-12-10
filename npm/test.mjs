@@ -162,6 +162,40 @@ for (const [id, bytes, language, text] of shipped) {
     }
 }
 
+// 2d. A variable font at the weights given: the instances PDFjet makes,
+// named for their weights in the PDF, made once and kept for the next
+// documents; veraPDF
+const plexVariable = fs.readFileSync(path.join(testFonts, "IBMPlexSansVariable/IBMPlexSans-Variable.ttf"));
+{
+    const d = {
+        title: "Weights", language: "en-US", styles: { body: { font: "plex" } },
+        content: [
+            { heading: "Weight 600, the bold face", level: 1 },
+            { paragraph: [{ text: "Weight 350, a little lighter than the regular, and " }, { text: "600", bold: true }, { text: "." }] },
+            { paragraph: "Weight 550, narrower: wdth 87.5", font: "narrow" },
+        ],
+    };
+    const fonts = {
+        plex: { regular: { variable: plexVariable, axes: { wght: 350 } }, bold: { variable: plexVariable, axes: { wght: 600 } } },
+        narrow: { variable: plexVariable, axes: { wght: 550, wdth: 87.5 } },
+    };
+    const file = path.join(work, "variable.pdf");
+    let start = performance.now();
+    fs.writeFileSync(file, await pdf(d, { fonts }));
+    const first = performance.now() - start;
+    verapdf("variable", file);
+    const names = execFileSync("pdffonts", [file], { encoding: "utf8" });
+    for (const name of ["IBMPlexSansRoman_350wght", "IBMPlexSans-SemiBold", "IBMPlexSansRoman_550wght_87.5wdth"]) {
+        new RegExp(`\\+${name}\\s`).test(names) ? pass(`variable: the instance ${name} in the PDF`) : fail("variable", `no ${name} in\n${names}`);
+    }
+    start = performance.now();
+    const again = await pdf(d, { fonts });
+    const kept = performance.now() - start;
+    same(again) === same(fs.readFileSync(file)) && kept < first
+        ? pass(`variable: the instances kept, the PDF the same (${first.toFixed(1)} ms, then ${kept.toFixed(1)} ms)`)
+        : fail("variable", `kept ${kept.toFixed(1)} ms, first ${first.toFixed(1)} ms`);
+}
+
 // 3. Refused, each in its words
 async function refused(name, document, options, words) {
     try {
@@ -178,6 +212,8 @@ await refused("face-missing", italic, { fonts: { myserif: serif } }, 'the font "
 await refused("font-not-given", doc, {}, 'the font "myserif" is not one of');
 await refused("serif-not-built-in", serifDoc, {}, 'the font "Plex Serif" is not built into this module: give it in the fonts of the options, { "Plex Serif": { regular, bold, italic, boldItalic } }, from @pdfjet/core/fonts/IBMPlexSerif-*.otf');
 await refused("not-a-font", doc, { fonts: { myserif: new TextEncoder().encode("not a font at all") } }, "The font file is not one PDFjet can read");
+await refused("variable-axis-unknown", doc, { fonts: { myserif: { variable: plexVariable, axes: { wdht: 90 } } } }, "fonts.myserif: The font has no axis wdht: its axes are wght, wdth.");
+await refused("variable-not-variable", doc, { fonts: { myserif: { variable: serif.regular, axes: { wght: 350 } } } }, "fonts.myserif: The font is not a variable TrueType font");
 // 2d. A file attached, through the files of the options: read back whole
 {
     const csv = new TextEncoder().encode("month,orders\n2026-01,135\n");

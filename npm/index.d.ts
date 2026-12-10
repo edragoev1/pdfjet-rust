@@ -275,17 +275,28 @@ export type Bytes = Uint8Array | ArrayBuffer | ArrayBufferView;
 
 /** A font's faces, each an .otf; one of them is enough for a font used in it alone. */
 export interface FontFaces {
-    regular?: Bytes;
-    bold?: Bytes;
-    italic?: Bytes;
-    boldItalic?: Bytes;
+    regular?: Bytes | VariableFace;
+    bold?: Bytes | VariableFace;
+    italic?: Bytes | VariableFace;
+    boldItalic?: Bytes | VariableFace;
+}
+
+/**
+ * A variable TrueType font (a .ttf with fvar and gvar tables) at the values of its axes, by their tags, such as
+ * { wght: 350 }: PDFjet makes the instance, a static font, and keeps it for the next documents, up to 4 MB of
+ * instances. They are kept by the bytes given: give the same object each time. An axis not given keeps its default,
+ * and a value outside an axis's range is taken as its nearest end.
+ */
+export interface VariableFace {
+    variable: Bytes;
+    axes: Record<string, number>;
 }
 
 export interface Options {
     /** The images, by the ids the document gives them. */
     images?: Record<string, Bytes>;
-    /** The user's fonts by id: the bytes of one face (regular), or its faces. */
-    fonts?: Record<string, Bytes | FontFaces>;
+    /** The user's fonts by id: the bytes of one face (regular), a variable font at its axes' values, or its faces. */
+    fonts?: Record<string, Bytes | VariableFace | FontFaces>;
     /** The files the document attaches, by the ids its attachments give them. */
     files?: Record<string, Bytes>;
     /** The PDF signed as it is made: PDFjet Pro's module. */
@@ -488,7 +499,7 @@ export class DocumentBuilder {
     /** Any element as an object: the two styles mix. */
     add(element: Element): this;
     /** A font of one's own, used by its id in font. */
-    font(id: string, bytes: Bytes | FontFaces): this;
+    font(id: string, bytes: Bytes | VariableFace | FontFaces): this;
     /** A file the document carries, such as an e-invoice's XML. */
     attach(bytes: Bytes, name: string, options?: AttachOptions): this;
     /** The document and the options of pdf(document, options), the options given included. */

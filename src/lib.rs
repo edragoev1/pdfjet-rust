@@ -77,6 +77,7 @@ pub mod text_block;
 pub mod text_frame;
 pub mod text_line;
 pub mod trig;
+pub mod varfont;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 pub mod xml_parser;

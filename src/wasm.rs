@@ -206,6 +206,44 @@ pub unsafe extern "C" fn doc_add_font(key: *const u8, key_len: usize, data: *con
     DOC_FONTS.with(|m| m.borrow_mut().insert(key, data));
 }
 
+/// An instance of a variable TrueType font at the values of its axes, given
+/// as JSON, {"wght": 350}: 0, and the static font in the result, or 1, and
+/// the words of its refusal. JavaScript keeps the instances it makes, in
+/// its own memory, which is let go, not in the module's, which never shrinks
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn instance_font(data: *const u8, data_len: usize, axes: *const u8, axes_len: usize) -> i32 {
+    let data = unsafe { bytes(data, data_len) };
+    let axes = unsafe { bytes(axes, axes_len) };
+    let result = axis_values(axes).and_then(|values| {
+        let values: Vec<(&str, f32)> = values.iter().map(|(t, v)| (t.as_str(), *v)).collect();
+        crate::varfont::instance_font(data, &values)
+    });
+    let (code, piece) = match result {
+        Ok(font) => (0, font),
+        Err(e) => (1, e.into_bytes()),
+    };
+    RESULT.with(|r| *r.borrow_mut() = vec![piece]);
+    code
+}
+
+/// The axis values of the JSON, {"wght": 350, "wdth": 87.5}
+fn axis_values(json: &[u8]) -> Result<Vec<(String, f32)>, String> {
+    let value: serde_json::Value = serde_json::from_slice(json).map_err(|e| format!("the axes: {e}"))?;
+    let Some(object) = value.as_object() else { return Err("the axes: an object, as {\"wght\": 350}".into()) };
+    object
+        .iter()
+        .map(|(tag, v)| match v.as_f64() {
+            Some(v) => Ok((tag.clone(), v as f32)),
+            None => Err(format!("The value of the axis {tag} is not a number.")),
+        })
+        .collect()
+}
+
 /// The images and fonts given for the next document let go, when it is not
 /// written after all
 #[unsafe(no_mangle)]

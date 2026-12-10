@@ -1,0 +1,242 @@
+//! Instances of variable fonts (varfont.rs): the same bytes as Go's
+//! InstanceFont, whose instances match fontTools'; the metrics, names and
+//! tables of an instance; a PDF drawn with two; what is refused; and the
+//! instances a VariableFont keeps.
+
+use pdfjet::flow::write_json;
+use pdfjet::pdf::{PdfOptions, joined};
+use pdfjet::varfont::{FontAxis, VariableFont, instance_font};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// IBM Plex Sans, Google Fonts' variable .ttf, wght 100 to 700, wdth 75 to
+/// 100, with avar, MVAR and GPOS variations (SIL Open Font License 1.1)
+fn variable_font() -> Vec<u8> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(root.join("testdata/fonts/IBMPlexSansVariable/IBMPlexSans-Variable.ttf")).unwrap()
+}
+
+fn instance(axes: &[(&str, f32)]) -> Vec<u8> {
+    instance_font(&variable_font(), axes).unwrap()
+}
+
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+/// The table of the tag in a font
+fn table<'a>(font: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
+    let count = u16::from_be_bytes([font[4], font[5]]) as usize;
+    (0..count).map(|i| &font[12 + 16 * i..28 + 16 * i]).find(|r| &r[..4] == tag).map(|r| {
+        let offset = u32::from_be_bytes(r[8..12].try_into().unwrap()) as usize;
+        let length = u32::from_be_bytes(r[12..16].try_into().unwrap()) as usize;
+        &font[offset..offset + length]
+    })
+}
+
+fn u16_at(t: &[u8], at: usize) -> u16 {
+    u16::from_be_bytes([t[at], t[at + 1]])
+}
+
+/// The font's PostScript name, of Windows in English
+fn post_script_name(font: &[u8]) -> String {
+    let name = table(font, b"name").unwrap();
+    let storage = u16_at(name, 4) as usize;
+    for i in 0..u16_at(name, 2) as usize {
+        let r = 6 + 12 * i;
+        if u16_at(name, r) == 3 && u16_at(name, r + 6) == 6 {
+            let (length, offset) = (u16_at(name, r + 8) as usize, u16_at(name, r + 10) as usize);
+            let text = &name[storage + offset..storage + offset + length];
+            let units: Vec<u16> = text.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+            return String::from_utf16(&units).unwrap();
+        }
+    }
+    String::new()
+}
+
+#[test]
+fn the_bytes_of_go() {
+    // FNV-1a of Go's instances, of the same font and values
+    for (axes, hash, size) in [
+        (&[("wght", 350.0)][..], 0x2c0b8f855c019283u64, 320492),
+        (&[("wght", 550.0), ("wdth", 87.5)][..], 0x2d1d3dec195f5b08, 320396),
+        (&[("wght", 100.0)][..], 0x280b718313edde8f, 320584),
+        (&[][..], 0x6a6f289795f7ae43, 320484),
+    ] {
+        let font = instance(axes);
+        assert_eq!((fnv(&font), font.len()), (hash, size), "{axes:?}");
+    }
+}
+
+#[test]
+fn a_value_outside_the_axis_is_its_nearest_end() {
+    assert!(instance(&[("wght", 50.0)]) == instance(&[("wght", 100.0)]));
+}
+
+#[test]
+fn the_metrics_of_mvar_and_the_classes() {
+    let light = instance(&[("wght", 350.0)]);
+    let os2 = table(&light, b"OS/2").unwrap();
+    assert_eq!(u16_at(os2, 4), 350, "usWeightClass");
+    assert_eq!(u16_at(os2, 86), 514, "sxHeight, 516 at the default");
+    let narrow = instance(&[("wdth", 87.5)]);
+    assert_eq!(u16_at(table(&narrow, b"OS/2").unwrap(), 6), 4, "usWidthClass");
+}
+
+#[test]
+fn the_variations_and_the_hinting_left_out() {
+    let font = instance(&[("wght", 350.0)]);
+    for tag in [b"fvar", b"gvar", b"avar", b"HVAR", b"MVAR", b"STAT", b"cvar", b"fpgm", b"prep", b"cvt ", b"gasp"] {
+        assert!(table(&font, tag).is_none(), "{}", String::from_utf8_lossy(tag));
+    }
+}
+
+#[test]
+fn the_post_script_name() {
+    for (axes, name) in [
+        (&[("wght", 350.0)][..], "IBMPlexSansRoman_350wght"),
+        (&[("wght", 550.0), ("wdth", 87.5)][..], "IBMPlexSansRoman_550wght_87.5wdth"),
+        (&[("wght", 700.0)][..], "IBMPlexSans-Bold"), // A named instance
+        (&[][..], "IBMPlexSans-Regular"),
+    ] {
+        assert_eq!(post_script_name(&instance(axes)), name);
+    }
+}
+
+#[test]
+fn two_instances_draw_text_in_a_pdf() {
+    let doc = r#"{"title": "Weights", "language": "en-US", "content": [
+        {"paragraph": "Weight 350, a little lighter", "font": "light"},
+        {"paragraph": "Weight 600, semibold", "font": "semibold"}]}"#;
+    let mut user_fonts: HashMap<String, Arc<[u8]>> = HashMap::new();
+    user_fonts.insert("light".into(), instance(&[("wght", 350.0)]).into());
+    user_fonts.insert("semibold".into(), instance(&[("wght", 600.0)]).into());
+    let fonts = |name: &str| -> Result<Arc<[u8]>, String> {
+        let family = name.split('-').next().unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::read(root.join(format!("fonts/{family}/{name}.otf"))).map(Into::into).map_err(|e| e.to_string())
+    };
+    let none = HashMap::new();
+    let options = PdfOptions { compression: false, ..PdfOptions::default() };
+    let pdf = joined(write_json(doc.as_bytes(), &none, &none, &fonts, &user_fonts, options).unwrap());
+    let text = String::from_utf8_lossy(&pdf);
+    for name in ["+IBMPlexSansRoman_350wght", "+IBMPlexSans-SemiBold"] {
+        assert!(text.contains(name), "no font {name} in the PDF");
+    }
+}
+
+#[test]
+fn refusals() {
+    let font = variable_font();
+    let err = instance_font(&font, &[("wdht", 90.0)]).unwrap_err();
+    assert!(err.contains("no axis wdht: its axes are wght, wdth"), "{err}");
+    let err = instance_font(&font, &[("wght", f32::NAN)]).unwrap_err();
+    assert!(err.contains("not a number"), "{err}");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let static_font = std::fs::read(root.join("fonts/IBMPlexSans/IBMPlexSans-Regular.otf")).unwrap();
+    let err = instance_font(&static_font, &[("wght", 350.0)]).unwrap_err();
+    assert!(err.contains("not a variable TrueType font"), "{err}");
+    assert!(instance_font(b"not a font", &[]).is_err());
+    let err = instance_font(&font[..30000], &[]).unwrap_err();
+    assert!(err.contains("Invalid variable font"), "{err}");
+}
+
+#[test]
+fn a_composite_glyph_in_itself_refused() {
+    let mut font = variable_font();
+    let (loca, glyf) = {
+        let at = |tag: &[u8; 4]| table(&font, tag).unwrap().as_ptr() as usize - font.as_ptr() as usize;
+        (at(b"loca"), at(b"glyf"))
+    };
+    let mut gid = 0;
+    loop {
+        let start = glyf + 2 * u16_at(&font, loca + 2 * gid) as usize;
+        let end = glyf + 2 * u16_at(&font, loca + 2 * gid + 2) as usize;
+        if end > start && (u16_at(&font, start) as i16) < 0 {
+            font[start + 12..start + 14].copy_from_slice(&(gid as u16).to_be_bytes()); // Its first component: itself
+            break;
+        }
+        gid += 1;
+    }
+    let err = instance_font(&font, &[]).unwrap_err();
+    assert!(err.contains("nested too deep, or in a loop"), "glyph {gid}: {err}");
+}
+
+#[test]
+fn any_bytes_refused_or_made_never_a_panic() {
+    // Bytes of the font changed here and there, as a fuzzer would: each an
+    // instance or an error
+    let font = variable_font();
+    let mut seed = 0x9e3779b97f4a7c15u64;
+    for _ in 0..200 {
+        let mut bad = font.clone();
+        for _ in 0..8 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let at = (seed % bad.len() as u64) as usize;
+            bad[at] = (seed >> 32) as u8;
+        }
+        let _ = instance_font(&bad, &[("wght", 350.0)]);
+    }
+}
+
+#[test]
+fn a_variable_font_makes_the_same_instances() {
+    let vf = VariableFont::new(&variable_font()).unwrap();
+    for axes in [&[("wght", 350.0)][..], &[("wght", 550.0), ("wdth", 87.5)][..], &[][..]] {
+        assert!(*vf.instance(axes).unwrap() == *instance(axes), "{axes:?}");
+    }
+}
+
+#[test]
+fn an_instance_kept_for_repeated_use() {
+    let vf = VariableFont::new(&variable_font()).unwrap();
+    let first = vf.instance(&[("wght", 350.0)]).unwrap();
+    assert!(Arc::ptr_eq(&first, &vf.instance(&[("wght", 350.0)]).unwrap()));
+    // By the value in the axis's range: 50 is 100
+    let thin = vf.instance(&[("wght", 100.0)]).unwrap();
+    assert!(Arc::ptr_eq(&thin, &vf.instance(&[("wght", 50.0)]).unwrap()));
+    assert!(!Arc::ptr_eq(&first, &thin));
+}
+
+#[test]
+fn four_megabytes_kept_the_ones_used_last() {
+    let vf = VariableFont::new(&variable_font()).unwrap();
+    let thin = vf.instance(&[("wght", 100.0)]).unwrap();
+    for i in 0..20 {
+        vf.instance(&[("wght", 130.0 + 30.0 * i as f32)]).unwrap();
+        vf.instance(&[("wght", 100.0)]).unwrap(); // Used, so kept
+    }
+    assert!(vf.cached_bytes() <= 4 << 20 && vf.cached_bytes() >= 10 * 320_000, "{}", vf.cached_bytes());
+    assert!(Arc::ptr_eq(&thin, &vf.instance(&[("wght", 100.0)]).unwrap()), "the one used last let go");
+    let w130 = vf.instance(&[("wght", 130.0)]).unwrap(); // Let go long ago: made again, and kept
+    assert!(vf.cached_bytes() <= 4 << 20, "{}", vf.cached_bytes());
+    assert!(Arc::ptr_eq(&w130, &vf.instance(&[("wght", 130.0)]).unwrap()));
+    assert!(*w130 == *instance(&[("wght", 130.0)]));
+}
+
+#[test]
+fn many_threads_one_variable_font() {
+    let vf = Arc::new(VariableFont::new(&variable_font()).unwrap());
+    let threads: Vec<_> = (0..8)
+        .map(|i| {
+            let vf = vf.clone();
+            std::thread::spawn(move || vf.instance(&[("wght", 300.0 + 50.0 * (i % 3) as f32)]).unwrap())
+        })
+        .collect();
+    for (i, t) in threads.into_iter().enumerate() {
+        let got = t.join().unwrap();
+        assert!(*got == *instance(&[("wght", 300.0 + 50.0 * (i % 3) as f32)]));
+    }
+}
+
+#[test]
+fn the_axes() {
+    let vf = VariableFont::new(&variable_font()).unwrap();
+    let axis = |tag: &str, min, default, max| FontAxis { tag: tag.into(), min, default, max };
+    assert_eq!(vf.axes(), [axis("wght", 100.0, 400.0, 700.0), axis("wdth", 75.0, 100.0, 100.0)]);
+    assert!(VariableFont::new(b"not a font").is_err());
+    let err = vf.instance(&[("opsz", 12.0)]).err().unwrap();
+    assert!(err.contains("no axis opsz"), "{err}");
+}

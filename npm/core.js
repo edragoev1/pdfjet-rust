@@ -97,16 +97,85 @@ function give(fn, id, bytes) {
 
 const FACES = { regular: "", bold: "/bold", italic: "/italic", boldItalic: "/boldItalic" };
 
+const isBytes = (value) => value instanceof Uint8Array || value instanceof ArrayBuffer || ArrayBuffer.isView(value);
+
 function addFont(id, value) {
-    if (value instanceof Uint8Array || value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
-        call2(exports.doc_add_font, utf8.encode(id), bytesOf(value, `fonts.${id}`));
+    if (isBytes(value) || value?.variable !== undefined) {
+        call2(exports.doc_add_font, utf8.encode(id), faceBytes(value, `fonts.${id}`));
         return;
     }
-    if (value === null || typeof value !== "object") throw new TypeError(`fonts.${id}: bytes, or { regular, bold, italic, boldItalic }`);
+    if (value === null || typeof value !== "object") throw new TypeError(`fonts.${id}: bytes, { variable, axes }, or { regular, bold, italic, boldItalic }`);
     for (const [face, bytes] of Object.entries(value)) {
         if (!(face in FACES)) throw new TypeError(`fonts.${id}.${face}: a face is regular, bold, italic or boldItalic`);
-        call2(exports.doc_add_font, utf8.encode(id + FACES[face]), bytesOf(bytes, `fonts.${id}.${face}`));
+        call2(exports.doc_add_font, utf8.encode(id + FACES[face]), faceBytes(bytes, `fonts.${id}.${face}`));
     }
+}
+
+// A face's bytes: its font's, or those of the instance of a variable font
+function faceBytes(value, what) {
+    return value?.variable !== undefined && !isBytes(value) ? instanceOf(value, what) : bytesOf(value, what);
+}
+
+// The instances of variable fonts made, kept by the font (its bytes, the same
+// object each time) and the values of the axes: up to 4 MB, a dozen of IBM
+// Plex Sans, the one used least recently let go first. They are kept here,
+// in JavaScript's memory, which is let go, not in the module's, which never
+// shrinks. A Map keeps its keys in the order set: one used is set again, last.
+const INSTANCES_BYTES = 4 << 20;
+const instances = new Map();
+let instancesBytes = 0;
+// A number for each ArrayBuffer of a variable font given, for the keys
+const fontNumbers = new WeakMap();
+let fontCount = 0;
+
+function instanceOf({ variable, axes = {} }, what) {
+    const font = bytesOf(variable, `${what}.variable`);
+    if (axes === null || typeof axes !== "object") throw new TypeError(`${what}.axes: the values of the axes, as { wght: 350 }`);
+    for (const [tag, v] of Object.entries(axes)) {
+        if (typeof v !== "number" || Number.isNaN(v)) throw new TypeError(`${what}.axes.${tag}: a number`);
+    }
+    if (typeof exports.instance_font !== "function") {
+        throw new PdfjetError(`${what}: this WebAssembly module makes no instances of variable fonts; it is of an older PDFjet`);
+    }
+    if (!fontNumbers.has(font.buffer)) fontNumbers.set(font.buffer, ++fontCount);
+    const tags = Object.keys(axes).sort();
+    const values = tags.map((t) => `${t}=${axes[t]}`).join(" ");
+    const key = `${fontNumbers.get(font.buffer)} ${font.byteOffset} ${font.byteLength} ${values}`;
+    const kept = instances.get(key);
+    if (kept !== undefined) {
+        instances.delete(key);
+        instances.set(key, kept);
+        return kept;
+    }
+    const json = utf8.encode(JSON.stringify(axes));
+    const code = call2(exports.instance_font, font, json);
+    const instance = takeResult();
+    if (code !== 0) throw new PdfjetError(`${what}: ${new TextDecoder().decode(instance)}`);
+    if (instance.length <= INSTANCES_BYTES) {
+        for (const [k, v] of instances) {
+            if (instancesBytes + instance.length <= INSTANCES_BYTES) break;
+            instances.delete(k);
+            instancesBytes -= v.length;
+        }
+        instances.set(key, instance);
+        instancesBytes += instance.length;
+    }
+    return instance;
+}
+
+// The result of the module's last call, copied out of its memory and let go
+function takeResult() {
+    const n = exports.result_pieces();
+    let size = 0;
+    for (let i = 0; i < n; i++) size += exports.result_len(i);
+    const out = new Uint8Array(size);
+    for (let i = 0, at = 0; i < n; i++) {
+        const len = exports.result_len(i);
+        out.set(new Uint8Array(exports.memory.buffer, exports.result_ptr(i), len), at);
+        at += len;
+    }
+    exports.result_free();
+    return out;
 }
 
 function uuid() {
@@ -159,16 +228,7 @@ function writeDocument(document, options = {}) {
         exports.dealloc(pd, date.length);
         exports.dealloc(pu, id.length);
     }
-    const n = exports.result_pieces();
-    let size = 0;
-    for (let i = 0; i < n; i++) size += exports.result_len(i);
-    const out = new Uint8Array(size);
-    for (let i = 0, at = 0; i < n; i++) {
-        const len = exports.result_len(i);
-        out.set(new Uint8Array(exports.memory.buffer, exports.result_ptr(i), len), at);
-        at += len;
-    }
-    exports.result_free();
+    const out = takeResult();
     if (code !== 0) throw new PdfjetError(new TextDecoder().decode(out));
     return out;
 }
