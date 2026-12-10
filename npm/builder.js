@@ -70,6 +70,12 @@ class Content {
         return this.add({ barcode: value, type, ...options });
     }
 
+    barChart(title, options = {}) {
+        const chart = { barChart: title, bars: [], ...options };
+        this.add(chart);
+        return new BarChartBuilder(chart);
+    }
+
     markdown(text) {
         return this.add({ markdown: text });
     }
@@ -110,6 +116,17 @@ export class TableBuilder {
 
     footer(...cells) {
         (this.table.footer ??= []).push(cells.map(cellOf));
+        return this;
+    }
+}
+
+export class BarChartBuilder {
+    constructor(chart) {
+        this.chart = chart;
+    }
+
+    bar(name, value) {
+        this.chart.bars.push({ name, value });
         return this;
     }
 }

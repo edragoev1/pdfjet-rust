@@ -118,6 +118,37 @@ export interface Barcode {
     align?: Align;
 }
 
+/** A bar of a bar chart: its name, at the left, and its value, at its end. */
+export interface Bar {
+    name: string;
+    value: number;
+}
+
+/**
+ * Horizontal bars that compare a few values, on a light panel: no axis, grid or legend. Each bar is as long as its
+ * share of the largest value. One Figure, described from its title and values unless alt is given. Not in a header
+ * or a footer; never broken over pages.
+ */
+export interface BarChart {
+    /** The title, drawn at the top; "" for none. */
+    barChart: string;
+    /** Drawn small and gray under the title: the unit of the values, say. */
+    subtitle?: string;
+    /** 1 to 50 bars, drawn from the top. */
+    bars: Bar[];
+    /** The bar drawn navy, its name and value bold: the lowest or highest value, or its index, the first bar 0. */
+    highlight?: "lowest" | "highest" | number;
+    /** A dashed line across the bars at a value, a target or an average: "Target 50" under them. */
+    reference?: { value: number; label?: string };
+    /** The digits after the decimal point of every value, 0 to 6; else as many as a value needs, two at most. */
+    fractionDigits?: number;
+    /** What the chart shows, for a screen reader: else its title, subtitle and values. */
+    alt?: string;
+    /** Points: the width it is in unless given. */
+    width?: number;
+    align?: Align;
+}
+
 export interface Markdown {
     markdown: string;
 }
@@ -129,7 +160,7 @@ export interface PageBreak {
 }
 
 /** What a column holds: no page break or columns; a table on one page, not large. */
-export type ColumnElement = Heading | Paragraph | List | Table | Image | Barcode | Markdown;
+export type ColumnElement = Heading | Paragraph | List | Table | Image | Barcode | BarChart | Markdown;
 
 interface ColumnOf {
     content: ColumnElement[];
@@ -141,7 +172,7 @@ export interface Columns {
     columns: (ColumnOf & { width: number })[] | (ColumnOf & { width?: never })[];
 }
 
-export type Element = Heading | Paragraph | List | Table | Image | Barcode | Markdown | PageBreak | Columns;
+export type Element = Heading | Paragraph | List | Table | Image | Barcode | BarChart | Markdown | PageBreak | Columns;
 
 /** A page's header or footer: drawn on every page, skipped by screen readers. {page} and {pages} are filled in. */
 export type HeaderElement = Paragraph | Image | Barcode | Columns;
@@ -384,6 +415,7 @@ export type ImageOptions = ({ alt: string; decorative?: never } | { decorative: 
     turnPage?: boolean;
 };
 export type BarcodeOptions = { alt: string; errorCorrection?: "L" | "M" | "Q" | "H"; width?: number; align?: Align };
+export type BarChartOptions = Omit<BarChart, "barChart" | "bars">;
 export type TableOptions = {
     /** A share of the width for each column: 6, 1, 2, 2. */
     widths?: number[];
@@ -403,6 +435,11 @@ export interface TableBuilder {
     footer(...cells: Cell[]): this;
 }
 
+/** A bar chart's bars, added a bar at a time. */
+export interface BarChartBuilder {
+    bar(name: string, value: number): this;
+}
+
 /** What a column holds. */
 export interface ColumnContent {
     heading(text: BuilderText, level?: Heading["level"], options?: HeadingOptions): this;
@@ -411,6 +448,8 @@ export interface ColumnContent {
     table(header: Cell[], options?: Omit<TableOptions, "large">): TableBuilder;
     image(bytes: Bytes, options: ImageOptions): this;
     barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
+    /** A bar chart: bar() adds its bars, from the top. */
+    barChart(title: string, options?: BarChartOptions): BarChartBuilder;
     markdown(text: string): this;
     add(element: ColumnElement): this;
 }
@@ -440,6 +479,8 @@ export class DocumentBuilder {
     table(header: Cell[], options?: TableOptions): TableBuilder;
     image(bytes: Bytes, options: ImageOptions): this;
     barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
+    /** A bar chart: bar() adds its bars, from the top. */
+    barChart(title: string, options?: BarChartOptions): BarChartBuilder;
     markdown(text: string): this;
     /** A row of columns, each a share of the width if widths are given. */
     columns(widths?: number[]): ColumnsBuilder;

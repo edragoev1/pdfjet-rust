@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "PDFjet for JavaScript (@pdfjet/core)",
-  "description": "Accessible PDFs from JSON, in WebAssembly: every PDF tagged for screen readers (PDF/UA-1) and ready for archiving (PDF/A-3a). Headings, paragraphs, lists, tables that flow over pages, images, barcodes, Markdown, columns, headers and footers. Node 20 or later, Bun, Deno, Cloudflare Workers and browsers; TypeScript types included. The npm package @pdfjet/core and the Rust crate pdfjet.",
+  "description": "Accessible PDFs from JSON, in WebAssembly: every PDF tagged for screen readers (PDF/UA-1) and ready for archiving (PDF/A-3a). Headings, paragraphs, lists, tables that flow over pages, images, barcodes, bar charts, Markdown, columns, headers and footers. Node 20 or later, Bun, Deno, Cloudflare Workers and browsers; TypeScript types included. The npm package @pdfjet/core and the Rust crate pdfjet.",
   "folders": ["npm"],
   "excludeFolders": ["src", "tests", "testdata", "fuzz", "examples", "json-examples", "json-schema", "third-party", "fonts", "node_modules"],
   "excludeFiles": ["THIRD-PARTY-NOTICES.txt", "FONTS.txt", "CHANGELOG.md", "LICENSE"],

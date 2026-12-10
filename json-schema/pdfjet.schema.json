@@ -553,6 +553,100 @@
         }
       }
     },
+    "barChart": {
+      "description": "Horizontal bars that compare a few values: a name at the left of each bar, its value at its end, on a light panel; one Figure, described from its title and values unless alt is given. Not in a header or a footer; never broken over pages.",
+      "type": "object",
+      "required": [
+        "barChart",
+        "bars"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "barChart": {
+          "type": "string",
+          "description": "The title, drawn at the top; \"\" for none."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Drawn small and gray under the title: the unit of the values, say."
+        },
+        "bars": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number",
+                "exclusiveMinimum": -1000000000000000.0,
+                "exclusiveMaximum": 1000000000000000.0
+              }
+            }
+          }
+        },
+        "highlight": {
+          "description": "The bar drawn navy, its name and value bold: \"lowest\", \"highest\", or its index, the first bar 0.",
+          "anyOf": [
+            {
+              "enum": [
+                "lowest",
+                "highest"
+              ]
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 49
+            }
+          ]
+        },
+        "reference": {
+          "type": "object",
+          "description": "A dashed line across the bars at a value, a target or an average, its label and value under them: \"Target 50\".",
+          "required": [
+            "value"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "value": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMaximum": 1000000000000000.0
+            },
+            "label": {
+              "type": "string"
+            }
+          }
+        },
+        "fractionDigits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 6,
+          "description": "The digits after the decimal point of every value; else as many as a value needs, two at most."
+        },
+        "alt": {
+          "type": "string",
+          "description": "What the chart shows, for a screen reader: else its title, subtitle and values."
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Points: the width it is in unless given."
+        },
+        "align": {
+          "$ref": "#/$defs/align"
+        }
+      }
+    },
     "markdown": {
       "type": "object",
       "required": [
@@ -631,6 +725,11 @@
         },
         {
           "required": [
+            "barChart"
+          ]
+        },
+        {
+          "required": [
             "markdown"
           ]
         },
@@ -694,6 +793,16 @@
         {
           "if": {
             "required": [
+              "barChart"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/barChart"
+          }
+        },
+        {
+          "if": {
+            "required": [
               "markdown"
             ]
           },
@@ -746,7 +855,7 @@
       }
     },
     "block": {
-      "description": "One element, told by its key: heading, paragraph, list, table, image, barcode, markdown, pageBreak, columns.",
+      "description": "One element, told by its key: heading, paragraph, list, table, image, barcode, barChart, markdown, pageBreak, columns.",
       "type": "object",
       "anyOf": [
         {
@@ -777,6 +886,11 @@
         {
           "required": [
             "barcode"
+          ]
+        },
+        {
+          "required": [
+            "barChart"
           ]
         },
         {
@@ -854,6 +968,16 @@
           },
           "then": {
             "$ref": "#/$defs/barcode"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "barChart"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/barChart"
           }
         },
         {

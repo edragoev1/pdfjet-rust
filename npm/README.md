@@ -1,9 +1,10 @@
 # @pdfjet/core
 
 Accessible PDFs from JSON, for TypeScript and JavaScript, in WebAssembly.
-You describe the document, its headings, paragraphs, lists, tables, images
-and barcodes, and get back the bytes of a PDF that is tagged for screen
-readers (PDF/UA-1) and ready for archiving (PDF/A-3a). Every PDF, every time: there is nothing to turn on.
+You describe the document, its headings, paragraphs, lists, tables,
+images, barcodes and bar charts, and get back the bytes of a PDF that is
+tagged for screen readers (PDF/UA-1) and ready for archiving (PDF/A-3a).
+Every PDF, every time: there is nothing to turn on.
 
 - Typed for TypeScript: the types of the whole document come with it, so
   the editor checks a document as you write it.
@@ -18,6 +19,7 @@ readers (PDF/UA-1) and ready for archiving (PDF/A-3a). Every PDF, every time: th
 - Right to left text: Hebrew and Arabic, in a font of your own that has
   them, with numbers and Latin words in it.
 - PNG, JPEG and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
+- Bar charts that compare a few values, as simple as a chart can be.
 - Markdown, drawn as the rest of the document.
 
 **E-invoices** of ZUGFeRD, Factur-X and XRechnung, the Swiss QR-bill,
@@ -154,6 +156,7 @@ await writeFile(`invoice-${order.number}.pdf`, await doc.pdf());
 | `columns(widths?)` | a row of columns, read one after the other |
 | `image(bytes, options)` | PNG, JPEG or SVG: `alt`, or `decorative: true` |
 | `barcode(value, type, options)` | `"qr"`, `"code128"`, `"ean13"` or `"upca"`, with its `alt` |
+| `barChart(title, options?)` | a bar chart; `.bar(name, value)` adds each bar: `subtitle`, `highlight`, `reference` |
 | `markdown(text)` | Markdown, drawn as the rest of the document |
 | `pageBreak(page?)` | a new page, its size or orientation changed if given |
 | `header`, `footer` | on every page: `paragraph`, `image`, `barcode`, `columns` |
@@ -239,6 +242,7 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 | Table | `{ "table": { "header": ["Item", "Price"], "rows": [["Tea", "$3"]], "footer": [["Total", "$3"]] } }` |
 | Image | `{ "image": "logo", "alt": "Acme Consulting", "width": 170 }` |
 | Barcode | `{ "barcode": "https://acme.example/pay", "type": "qr", "alt": "Link to pay online" }` |
+| Bar chart | `{ "barChart": "Sales", "bars": [{ "name": "North", "value": 23507 }], "highlight": "highest" }` |
 | Markdown | `{ "markdown": "Some **bold** and a [link](https://pdfjet.com)." }` |
 | Columns | `{ "columns": [{ "width": 2, "content": [] }, { "width": 1, "content": [] }] }` |
 | Page break | `{ "pageBreak": true }` |
@@ -273,6 +277,16 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 - **Barcodes:** `qr`, `code128`, `ean13` and `upca`. An EAN-13 or UPC-A
   takes its digits with or without the check digit, which is checked. A
   QR code's `errorCorrection` is `"L"`, `"M"` (the default), `"Q"` or `"H"`.
+- **Bar charts** compare a few values, 1 to 50: horizontal bars on a light
+  panel, a name at the left of each bar and its value at its end, no axis,
+  grid or legend; each bar as long as its share of the largest value. The
+  title is the `barChart`; `subtitle` goes under it (the unit). `highlight`
+  draws one bar navy, its name and value bold: `"lowest"`, `"highest"` or
+  its index. `reference: { "value": 50, "label": "Target" }` draws a dashed
+  line across the bars. `fractionDigits` writes every value with as many
+  digits after the point. A screen reader hears its title and values, or
+  its `alt`. Not in a header or a footer; put a table of the same numbers
+  beside it, for the record.
 - **Columns** put elements side by side, as a letterhead or an address
   beside the dates, or small tables (a year's months); a row of columns
   stays on one page.

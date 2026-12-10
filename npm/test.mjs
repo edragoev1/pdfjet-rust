@@ -335,6 +335,39 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     }
 }
 
+// A bar chart: built a step at a time, the same document as its JSON; its PDF
+// passes veraPDF, in the flow and in a column; what it refuses, refused
+{
+    const json = {
+        title: "Speed", language: "en",
+        content: [
+            { barChart: "Time to make 1,000 invoices", subtitle: "seconds, lower is better", highlight: "lowest",
+              reference: { value: 5, label: "Goal" },
+              bars: [{ name: "PDFjet", value: 1.24 }, { name: "B", value: 3.9 }, { name: "C", value: 12.6 }] },
+            { columns: [{ content: [{ barChart: "", fractionDigits: 1, bars: [{ name: "Yes", value: 2 }, { name: "No", value: 0 }] }] },
+                { content: [{ paragraph: "Two said yes." }] }] },
+        ],
+    };
+    const b = new DocumentBuilder({ title: "Speed", language: "en" });
+    const chart = b.barChart("Time to make 1,000 invoices", { subtitle: "seconds, lower is better", highlight: "lowest", reference: { value: 5, label: "Goal" } });
+    for (const [name, value] of [["PDFjet", 1.24], ["B", 3.9], ["C", 12.6]]) chart.bar(name, value);
+    const row = b.columns();
+    row.column().barChart("", { fractionDigits: 1 }).bar("Yes", 2).bar("No", 0);
+    row.column().paragraph("Two said yes.");
+    isDeepStrictEqual(b.toJSON(), json) ? pass("bar chart: the builder's document is its JSON") : fail("bar chart: builder", JSON.stringify(b.toJSON()));
+    const file = path.join(work, "bar-chart.pdf");
+    fs.writeFileSync(file, await b.pdf());
+    verapdf("bar-chart", file);
+    const doc = (chart) => ({ title: "t", language: "en", content: [{ barChart: "x", bars: [{ name: "A", value: 1 }], ...chart }] });
+    await refused("bar-chart-in-header", { ...doc({}), header: [{ barChart: "x", bars: [{ name: "A", value: 1 }] }] }, {},
+        "a bar chart is not drawn in a header or a footer");
+    await refused("bar-chart-highlight", doc({ highlight: 1 }), {}, 'highlight: "lowest", "highest", or the index of a bar, from 0 to 0');
+    await refused("bar-chart-many-bars", doc({ bars: Array.from({ length: 51 }, (_, i) => ({ name: `${i}`, value: i })) }), {},
+        "51 bars, and a bar chart has 50 at most");
+    await refused("bar-chart-no-room", doc({ width: 20 }), {}, "has no room for its bars");
+    await refused("bar-chart-no-bars", doc({ bars: [] }), {}, "bars: the bars, a list of");
+}
+
 // The examples written with the builder (../json-examples/*.ts, the website's):
 // each run as a user runs it, and its PDF the same as its JSON's
 {

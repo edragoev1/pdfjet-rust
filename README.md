@@ -1,9 +1,9 @@
 # PDFjet for Rust and WebAssembly
 
 Accessible PDFs from JSON. You describe the document, its headings,
-paragraphs, lists, tables, images and barcodes, and get back the bytes of a
-PDF that is tagged for screen readers (PDF/UA-1) and ready for archiving
-(PDF/A-3a). Every PDF, every time: there is nothing to turn on.
+paragraphs, lists, tables, images, barcodes and bar charts, and get back
+the bytes of a PDF that is tagged for screen readers (PDF/UA-1) and ready
+for archiving (PDF/A-3a). Every PDF, every time: there is nothing to turn on.
 
 This is the source of two packages:
 
@@ -40,7 +40,7 @@ with the one in the release notes: the module npm gave you is this source.
 | `tests`, `testdata` | Its tests |
 | `examples` | Small programs: a JSON document to a PDF, a PDF read, and others |
 | `fonts` | IBM Plex Sans, IBM Plex Serif and Cascadia Mono, with their licenses: Plex Sans and Cascadia Mono's regular and bold built into the module, the rest shipped in the npm package's `fonts` folder |
-| `json-examples` | Documents as JSON (an invoice, a receipt, a report, barcodes, Markdown), each with its PDF |
+| `json-examples` | Documents as JSON (an invoice, a receipt, a report, barcodes, a bar chart, Markdown), each with its PDF |
 | `json-schema` | The JSON Schema of a document |
 | `npm` | The npm package `@pdfjet/core` |
 

@@ -21,6 +21,7 @@
 //! The same engine compiled to WebAssembly is the npm package
 //! `@pdfjet/core` (src/wasm.rs, npm/).
 
+pub mod bar_chart;
 pub mod barcode;
 pub mod base64;
 pub mod bidi;

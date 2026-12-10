@@ -1,7 +1,7 @@
 //! PDFjet's JSON (../JSON-API.md, ../json-schema/pdfjet.schema.json) drawn
 //! on as many pages as it takes, always PDF/UA-1 and PDF/A-3a: one flow of
-//! headings, paragraphs of runs, lists, tables over pages, images, QR codes
-//! and rows of columns, broken into pages as Markdown's flow breaks them
+//! headings, paragraphs of runs, lists, tables over pages, images, QR codes,
+//! bar charts and rows of columns, broken into pages as Markdown's flow breaks them
 //! (markdown.rs), the columns of a row read column by column, never
 //! broken over pages; the header and footer of every page drawn as
 //! artifacts, their {page} and {pages} filled in.
@@ -17,6 +17,7 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
+use crate::bar_chart::{BarChart, ChartFonts, Highlight};
 use crate::barcode::{BAR_HEIGHT, Kind, LONG_BARS, Place, linear};
 use crate::bidi::{is_right_to_left_paragraph, reorder_visually_origins};
 use crate::big_table::{BigTable, TablePages};
@@ -1771,6 +1772,44 @@ impl<'a> Flow<'a> {
         Ok(())
     }
 
+    /// A bar chart (bar_chart.rs): `width` its own, the width it is in
+    /// unless given, aligned; never broken over pages. Its text the body's
+    /// face, the title and the highlighted bar the bold one
+    fn draw_bar_chart(
+        &mut self,
+        pdf: &mut Pdf,
+        el: &Value,
+        x: f64,
+        width: f64,
+        may_break: bool,
+        path: &str,
+    ) -> Result<(), String> {
+        let chart = bar_chart_of(el, path)?;
+        let w = match el.get("width") {
+            None => width,
+            Some(v) => {
+                v.as_f64().filter(|w| *w > 0.0).ok_or_else(|| format!("{path}.width: points, more than 0"))?.min(width)
+            }
+        };
+        let regular = self.face(pdf, &Look { bold: false, italic: false, ..self.body.clone() })?;
+        let bold = self.face(pdf, &Look { bold: true, italic: false, ..self.body.clone() })?;
+        let fonts = ChartFonts { bold, regular, title_size: f(self.body.size * 1.15), size: self.body.size };
+        let height = chart.height(&pdf.fonts, fonts);
+        self.gap(f(self.body.size * 0.75));
+        if may_break {
+            self.ensure(height);
+        }
+        if !self.dry {
+            let cx = Self::image_x(el, x, width, w);
+            let y = self.y;
+            let mut p = Self::p(pdf, &mut self.pages, self.page);
+            chart.draw(&mut p, fonts, cx, y, w).map_err(|e| format!("{path}: {e}"))?;
+        }
+        self.y = f(self.y + height);
+        self.at_top = false;
+        Ok(())
+    }
+
     /// A barcode of bars: `width` the bars' (a module 0.75 points without
     /// it), the quiet zones a scanner needs kept clear beside them, all of
     /// it made smaller to fit; the digits under the bars in the body's
@@ -2140,6 +2179,11 @@ impl<'a> Flow<'a> {
             self.draw_image(pdf, el, x, width, may_break, path)
         } else if o.contains_key("barcode") {
             self.draw_barcode(pdf, el, x, width, may_break, path)
+        } else if o.contains_key("barChart") {
+            if self.band.is_some() {
+                return Err(format!("{path}: a bar chart is not drawn in a header or a footer"));
+            }
+            self.draw_bar_chart(pdf, el, x, width, may_break, path)
         } else if o.contains_key("table") {
             if self.band.is_some() {
                 return Err(format!("{path}: a table is not drawn in a header or a footer"));
@@ -2183,7 +2227,7 @@ impl<'a> Flow<'a> {
             match PRO_ELEMENTS.iter().find(|(k, _)| o.contains_key(*k)) {
                 Some((k, why)) => Err(format!("{path}: {k}: {why}")),
                 None => Err(format!(
-                    "{path}: not an element of the JSON: heading, paragraph, list, table, image, barcode, markdown, pageBreak or columns"
+                    "{path}: not an element of the JSON: heading, paragraph, list, table, image, barcode, barChart, markdown, pageBreak or columns"
                 )),
             }
         }
@@ -2676,8 +2720,90 @@ fn columns_and_header(path: &str, given: usize, n: usize) -> String {
 }
 
 /// The keys that tell the core's elements
-const ELEMENTS: [&str; 9] =
-    ["heading", "paragraph", "list", "table", "image", "barcode", "markdown", "pageBreak", "columns"];
+const ELEMENTS: [&str; 10] =
+    ["heading", "paragraph", "list", "table", "image", "barcode", "barChart", "markdown", "pageBreak", "columns"];
+
+/// The most bars of a bar chart: a few to compare, not a table's rows
+const MAX_BARS: usize = 50;
+
+/// The bar chart of the element, its keys checked
+fn bar_chart_of(el: &Value, path: &str) -> Result<BarChart, String> {
+    let text = |key: &str| -> Result<String, String> {
+        match el.get(key) {
+            None => Ok(String::new()),
+            Some(v) => v.as_str().map(String::from).ok_or_else(|| format!("{path}.{key}: a string")),
+        }
+    };
+    let title = el["barChart"].as_str().ok_or_else(|| format!("{path}.barChart: the title, a string"))?.to_string();
+    let bars = el
+        .get("bars")
+        .and_then(Value::as_array)
+        .filter(|b| !b.is_empty())
+        .ok_or_else(|| format!("{path}.bars: the bars, a list of {{ \"name\": \"...\", \"value\": 1.5 }}"))?;
+    if bars.len() > MAX_BARS {
+        return Err(format!("{path}.bars: {} bars, and a bar chart has {MAX_BARS} at most", bars.len()));
+    }
+    let (mut names, mut values) = (Vec::new(), Vec::new());
+    for (i, bar) in bars.iter().enumerate() {
+        let here = format!("{path}.bars[{i}]");
+        let name = bar.get("name").and_then(Value::as_str).ok_or_else(|| format!("{here}.name: a string"))?;
+        let value = bar
+            .get("value")
+            .and_then(Value::as_f64)
+            .filter(|v| v.abs() < 1e15)
+            .ok_or_else(|| format!("{here}.value: a number, less than 10^15"))?;
+        names.push(name.to_string());
+        values.push(value);
+    }
+    let highlight = match el.get("highlight") {
+        None => Highlight::None,
+        Some(Value::String(s)) if s == "lowest" => Highlight::Lowest,
+        Some(Value::String(s)) if s == "highest" => Highlight::Highest,
+        Some(v) => match v.as_u64().filter(|&i| (i as usize) < bars.len()) {
+            Some(i) => Highlight::Index(i as usize),
+            None => {
+                return Err(format!(
+                    "{path}.highlight: \"lowest\", \"highest\", or the index of a bar, from 0 to {}",
+                    bars.len() - 1
+                ));
+            }
+        },
+    };
+    let reference = match el.get("reference") {
+        None => None,
+        Some(r) => {
+            let value = r
+                .get("value")
+                .and_then(Value::as_f64)
+                .filter(|v| (0.0..1e15).contains(v))
+                .ok_or_else(|| format!("{path}.reference.value: a number from 0, less than 10^15"))?;
+            let label = match r.get("label") {
+                None => String::new(),
+                Some(l) => l.as_str().ok_or_else(|| format!("{path}.reference.label: a string"))?.to_string(),
+            };
+            Some((value, label))
+        }
+    };
+    let fraction_digits = match el.get("fractionDigits") {
+        None => None,
+        Some(v) => Some(
+            v.as_u64()
+                .filter(|d| *d <= 6)
+                .ok_or_else(|| format!("{path}.fractionDigits: the digits after the decimal point, 0 to 6"))?
+                as usize,
+        ),
+    };
+    Ok(BarChart {
+        title,
+        subtitle: text("subtitle")?,
+        names,
+        values,
+        highlight,
+        reference,
+        fraction_digits,
+        alt: text("alt")?,
+    })
+}
 
 const PRO_ELEMENTS: [(&str, &str); 1] = [("epcQrCode", "the EPC QR code of a SEPA credit transfer is PDFjet Pro's")];
 
