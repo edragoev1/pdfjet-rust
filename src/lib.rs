@@ -69,6 +69,7 @@ mod saslprep_tables;
 pub mod strings;
 pub mod svg;
 pub mod svg_cost;
+pub mod svg_gradient;
 pub mod svg_image;
 pub mod svg_path_data;
 pub mod table;

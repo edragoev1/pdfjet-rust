@@ -49,6 +49,36 @@ pub fn append_float32(out: &mut String, input: f64) {
     }
 }
 
+/// The number, a float32, to five decimals, halves away from zero, its
+/// trailing zeros left out, as a scale is written; 0 for one a PDF cannot
+/// hold, as AppendPrecise of Go writes it
+pub fn append_precise(out: &mut String, value: f64) {
+    use std::fmt::Write;
+    if !is_writable(value) {
+        out.push('0');
+        return;
+    }
+    let scaled = value.abs() * 100000.0;
+    let mut units = scaled.trunc() as i64;
+    if scaled - units as f64 >= 0.5 {
+        units += 1;
+    }
+    if value < 0.0 && units > 0 {
+        out.push('-');
+    }
+    let _ = write!(out, "{}", units / 100000);
+    let mut fraction = units % 100000;
+    if fraction == 0 {
+        return;
+    }
+    let mut digits = 5;
+    while fraction % 10 == 0 {
+        fraction /= 10;
+        digits -= 1;
+    }
+    let _ = write!(out, ".{fraction:0digits$}");
+}
+
 /// Whether a number can be written: finite and below 2^31 as a float32
 pub fn is_writable(value: f64) -> bool {
     ((value as f32) as f64).abs() < 2147483648.0

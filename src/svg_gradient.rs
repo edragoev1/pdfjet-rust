@@ -1,0 +1,553 @@
+//! The gradients of an SVG file, drawn as the shadings of a PDF: a
+//! linearGradient as an axial shading (ShadingType 2) and a radialGradient as
+//! a radial one (ShadingType 3), of their stops joined by a stitching function
+//! (FunctionType 3) of exponential ones (FunctionType 2), as the SVG 1.1
+//! specification, chapter 13, and the PDF specification, ISO 32000-1, 8.7.4.5
+//! and 7.10, describe them. The fill of a shape is the shading painted with sh
+//! inside the shape as a clip.
+//!
+//! The numbers are those of Go's svggradient.go, each operation in its order:
+//! Rust neither fuses a multiplication with an addition nor reorders them, so
+//! the shadings are the same, byte for byte. min and max are Go's math.Min
+//! and math.Max, which a NaN makes NaN.
+
+use crate::fastfloat::append_precise;
+use crate::font::f;
+use crate::strings::trim_space;
+use crate::svg_image::{
+    IDENTITY, Matrix, State, attribute, determinant, hypot, is_gradient, multiply, parse_svg_color,
+    parse_svg_declarations, parse_svg_length, parse_svg_transform, svg_href,
+};
+use crate::svg_path_data::{PathOp, parse_go_float};
+use crate::xml_parser::{NodeId, XmlDoc};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// The spreadMethod of a gradient: what is drawn past its ends
+const SPREAD_PAD: u8 = 0;
+const SPREAD_REFLECT: u8 = 1;
+const SPREAD_REPEAT: u8 = 2;
+
+/// The most stops of a gradient that are read, and the most pieces of the
+/// function of a shading and copies of the stops: a gradient that repeats
+/// more is drawn padded
+const MAX_STOPS: usize = 256;
+const MAX_SHADING_PIECES: f64 = 4096.0;
+const MAX_GRADIENT_COPIES: f64 = 512.0;
+
+/// A stop of a gradient: where it is, from 0 to 1, its color and its opacity,
+/// its stop-opacity times the alpha of its stop-color
+#[derive(Clone, Copy)]
+struct Stop {
+    offset: f64,
+    color: i64,
+    opacity: f64,
+}
+
+/// A gradient as its element and the gradients its href names give it: its
+/// geometry, in the attributes it names, its units, transform, spread and
+/// stops
+pub struct Gradient {
+    radial: bool,
+    /// gradientUnits="userSpaceOnUse"
+    user_space: bool,
+    /// x1, y1, x2, y2, or cx, cy, r, fx, fy, fr, as given
+    geometry: HashMap<&'static str, String>,
+    transform: Matrix,
+    spread: u8,
+    stops: Vec<Stop>,
+}
+
+/// What a shape is filled with by a gradient: the shading, as the entries of
+/// its dictionary, and the matrix from the space of its coordinates to that
+/// of the svg element; or, for a gradient that draws one color, solid, that
+/// color. alpha is the opacity the fill is drawn with, the stops' one
+/// opacity, or their mean when they differ.
+#[derive(Clone)]
+pub struct GradientFill {
+    pub shading: Rc<str>,
+    pub matrix: Matrix,
+    pub solid: bool,
+    pub color: i64,
+    pub alpha: f64,
+}
+
+/// math.Min of Go: NaN if either is, and -0 the lesser of the zeros
+fn min(x: f64, y: f64) -> f64 {
+    if x.is_infinite() && x < 0.0 || y.is_infinite() && y < 0.0 {
+        return f64::NEG_INFINITY;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
+    if x == 0.0 && x == y {
+        return if x.is_sign_negative() { x } else { y };
+    }
+    if x < y { x } else { y }
+}
+
+/// math.Max of Go: NaN if either is, and +0 the greater of the zeros
+fn max(x: f64, y: f64) -> f64 {
+    if x.is_infinite() && x > 0.0 || y.is_infinite() && y > 0.0 {
+        return f64::INFINITY;
+    }
+    if x.is_nan() || y.is_nan() {
+        return f64::NAN;
+    }
+    if x == 0.0 && x == y {
+        return if x.is_sign_negative() { y } else { x };
+    }
+    if x > y { x } else { y }
+}
+
+/// The gradients of the file, by their ids: each with the attributes and the
+/// stops it inherits by href from the gradients it names, up to ten of them,
+/// which may go round in a circle. A gradient without stops is none, and is
+/// left out, as the mean colors of the gradients leave it out.
+pub fn read_gradients(doc: &XmlDoc, ids: &HashMap<String, NodeId>) -> Result<HashMap<String, Rc<Gradient>>, String> {
+    let mut gradients = HashMap::new();
+    let mut stops_of: HashMap<NodeId, Rc<Vec<Stop>>> = HashMap::new();
+    // In the order of the document, so that the first error is always the same
+    let mut order: Vec<(&String, NodeId)> = ids.iter().map(|(k, &v)| (k, v)).collect();
+    order.sort_by_key(|e| e.1);
+    for (id, node) in order {
+        let n = &doc.nodes[node];
+        if !is_gradient(n) {
+            continue;
+        }
+        let radial = n.local_name() == "radialGradient";
+        let names: &[&'static str] =
+            if radial { &["cx", "cy", "r", "fx", "fy", "fr"] } else { &["x1", "y1", "x2", "y2"] };
+        let mut geometry: HashMap<&'static str, String> = HashMap::new();
+        let (mut units, mut transform, mut spread): (Option<&str>, Option<&str>, Option<&str>) = (None, None, None);
+        let mut stops: Option<Rc<Vec<Stop>>> = None;
+        let mut chain = Some(node);
+        let mut i = 0;
+        while i < 10 {
+            let Some(c) = chain.filter(|&c| is_gradient(&doc.nodes[c])) else { break };
+            let a = &doc.nodes[c].attributes;
+            for &name in names {
+                if !geometry.contains_key(name)
+                    && let Some(value) = attribute(a, name)
+                {
+                    geometry.insert(name, value.to_string());
+                }
+            }
+            units = units.or(attribute(a, "gradientUnits"));
+            transform = transform.or(attribute(a, "gradientTransform"));
+            spread = spread.or(attribute(a, "spreadMethod"));
+            if stops.is_none() {
+                let own = match stops_of.get(&c) {
+                    Some(s) => s.clone(),
+                    None => {
+                        let s = Rc::new(read_stops(doc, c)?);
+                        stops_of.insert(c, s.clone());
+                        s
+                    }
+                };
+                if !own.is_empty() {
+                    stops = Some(own);
+                }
+            }
+            chain = ids.get(&svg_href(a)).copied();
+            i += 1;
+        }
+        let Some(stops) = stops else { continue };
+        let spread = match trim_space(spread.unwrap_or("")) {
+            "reflect" => SPREAD_REFLECT,
+            "repeat" => SPREAD_REPEAT,
+            _ => SPREAD_PAD,
+        };
+        gradients.insert(
+            id.clone(),
+            Rc::new(Gradient {
+                radial,
+                user_space: trim_space(units.unwrap_or("")) == "userSpaceOnUse",
+                geometry,
+                transform: parse_svg_transform(transform.unwrap_or("")).unwrap_or(IDENTITY),
+                spread,
+                stops: stops.to_vec(),
+            }),
+        );
+    }
+    Ok(gradients)
+}
+
+/// The stops of a gradient element itself, at most MAX_STOPS: an offset is a
+/// number or a percentage, kept from 0 to 1 and never before the offset of the
+/// stop before it; a stop-color is black and a stop-opacity 1 unless given, as
+/// attributes or in its style
+fn read_stops(doc: &XmlDoc, gradient: NodeId) -> Result<Vec<Stop>, String> {
+    let mut stops = Vec::new();
+    let mut previous = 0.0;
+    for &child in &doc.nodes[gradient].children {
+        let node = &doc.nodes[child];
+        if node.local_name() != "stop" || stops.len() == MAX_STOPS {
+            continue;
+        }
+        let a = &node.attributes;
+        let offset = attribute(a, "offset").unwrap_or("");
+        let mut stop_color = attribute(a, "stop-color").unwrap_or("").to_string();
+        let mut stop_opacity = attribute(a, "stop-opacity").unwrap_or("").to_string();
+        for (name, value) in parse_svg_declarations(attribute(a, "style").unwrap_or("")) {
+            match name.as_str() {
+                "stop-color" => stop_color = value,
+                "stop-opacity" => stop_opacity = value,
+                _ => {}
+            }
+        }
+        let mut stop = Stop { offset: 0.0, color: 0, opacity: 1.0 };
+        stop.offset = max(previous, min(1.0, max(0.0, fraction(offset, 0.0))));
+        previous = stop.offset;
+        if !stop_color.is_empty()
+            && let Some((c, alpha)) = parse_svg_color(trim_space(&stop_color))?
+        {
+            if c != crate::svg_image::NONE {
+                stop.color = c;
+                stop.opacity = alpha;
+            } else {
+                stop.opacity = 0.0;
+            }
+        }
+        if !stop_opacity.is_empty() {
+            stop.opacity *= min(1.0, max(0.0, fraction(&stop_opacity, 1.0)));
+        }
+        stops.push(stop);
+    }
+    Ok(stops)
+}
+
+/// A number or a percentage, 50% as 0.5; empty or not a number is the given one
+fn fraction(value: &str, given: f64) -> f64 {
+    let value = trim_space(value);
+    let (value, percent) = match value.strip_suffix('%') {
+        Some(v) => (v, true),
+        None => (value, false),
+    };
+    if value.is_empty() {
+        return given;
+    }
+    match parse_go_float(value, false) {
+        Some(v) if v.is_finite() => {
+            if percent {
+                v / 100.0
+            } else {
+                v
+            }
+        }
+        _ => given,
+    }
+}
+
+impl Gradient {
+    /// How the shape of the operations, in the user space of the state, is
+    /// filled with the gradient, or None when it is not drawn with it: a
+    /// shape of no width or height for a gradient of objectBoundingBox, or a
+    /// transform that flattens it
+    pub fn fill(&self, state: &State, operations: &[PathOp]) -> Option<GradientFill> {
+        self.fill_spread(self.spread, state, operations)
+    }
+
+    fn fill_spread(&self, spread: u8, state: &State, operations: &[PathOp]) -> Option<GradientFill> {
+        let first = self.stops.first()?;
+        let last = *self.stops.last()?;
+        let mut fill = GradientFill { shading: Rc::from(""), matrix: IDENTITY, solid: false, color: 0, alpha: 0.0 };
+        fill.alpha = first.opacity;
+        let mut sum = 0.0;
+        let mut same = true;
+        for stop in &self.stops {
+            sum += stop.opacity;
+            if (stop.opacity - first.opacity).abs() > 1.0 / 512.0 {
+                same = false;
+            }
+        }
+        if !same {
+            fill.alpha = sum / self.stops.len() as f64;
+        }
+        // A gradient of one color, of one stop or of stops of the same color,
+        // is that color
+        if self.stops.iter().all(|s| s.color == last.color) {
+            (fill.solid, fill.color) = (true, last.color);
+            return Some(fill);
+        }
+        // The space of the gradient's coordinates: the bounding box of the
+        // shape, or the user space, and the gradientTransform in it
+        let mut m = state.matrix;
+        let (mut w, mut h) = (state.viewport[0], state.viewport[1]);
+        if !self.user_space {
+            let (x0, y0, x1, y1) = bounds(operations)?;
+            if x1 - x0 <= 0.0 || y1 - y0 <= 0.0 {
+                return None;
+            }
+            m = multiply(&m, &[x1 - x0, 0.0, 0.0, y1 - y0, x0, y0]);
+            (w, h) = (1.0, 1.0);
+        }
+        m = multiply(&m, &self.transform);
+        if determinant(&m) == 0.0 {
+            return None;
+        }
+        let value = |name: &str, given: &str, whole: f64| -> f64 {
+            let text = trim_space(self.geometry.get(name).map_or(given, |v| v.as_str()));
+            if !self.user_space {
+                return fraction(text, fraction(given, 0.0));
+            }
+            if text.ends_with('%') {
+                return fraction(text, 0.0) * whole;
+            }
+            match parse_svg_length(text) {
+                Some(length) => length,
+                None => fraction(given, 0.0) * whole,
+            }
+        };
+        let diagonal = (w * w + h * h).sqrt() / std::f64::consts::SQRT_2;
+        // The shape's points in the space of the gradient, for how far a
+        // reflected or repeated gradient has to go
+        let inverse = inverse(&m);
+        let points = (spread != SPREAD_PAD).then(|| corners(operations, &multiply(&inverse, &state.matrix)));
+        let (mut t0, mut t1) = (0.0, 1.0);
+        let coords: Vec<f64> = if self.radial {
+            let cx = value("cx", "50%", w);
+            let cy = value("cy", "50%", h);
+            let r = value("r", "50%", diagonal);
+            let (mut fx, mut fy) = (cx, cy);
+            if self.geometry.contains_key("fx") {
+                fx = value("fx", "50%", w);
+            }
+            if self.geometry.contains_key("fy") {
+                fy = value("fy", "50%", h);
+            }
+            let mut fr = value("fr", "0%", diagonal);
+            if r <= 0.0 {
+                (fill.solid, fill.color) = (true, last.color);
+                return Some(fill);
+            }
+            fr = max(0.0, min(fr, r));
+            // A repeat to the farthest point, when the focal circle is inside
+            // the last one, so that the circles grow faster than they move
+            let (moved, grows) = (hypot(cx - fx, cy - fy), r - fr);
+            if let Some(points) = &points
+                && grows > moved
+            {
+                let mut far = 0.0;
+                for p in points {
+                    far = max(far, hypot(p[0] - fx, p[1] - fy));
+                }
+                t1 = max(1.0, ((far + fr) / (grows - moved)).ceil());
+            }
+            let circle = |t: f64| [fx + t * (cx - fx), fy + t * (cy - fy), fr + t * (r - fr)];
+            [circle(t0), circle(t1)].concat()
+        } else {
+            let x1 = value("x1", "0%", w);
+            let y1 = value("y1", "0%", h);
+            let x2 = value("x2", "100%", w);
+            let y2 = value("y2", "0%", h);
+            let (dx, dy) = (x2 - x1, y2 - y1);
+            let length = dx * dx + dy * dy;
+            if length == 0.0 {
+                (fill.solid, fill.color) = (true, last.color);
+                return Some(fill);
+            }
+            if let Some(points) = &points {
+                let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+                for p in points {
+                    let t = ((p[0] - x1) * dx + (p[1] - y1) * dy) / length;
+                    (lo, hi) = (min(lo, t), max(hi, t));
+                }
+                (t0, t1) = (min(0.0, lo.floor()), max(1.0, hi.ceil()));
+            }
+            vec![x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy]
+        };
+        if t1 - t0 > MAX_GRADIENT_COPIES || (t1 - t0) * (self.stops.len() + 1) as f64 > MAX_SHADING_PIECES {
+            // Too many reflections or repeats to draw: padded instead
+            return self.fill_spread(SPREAD_PAD, state, operations);
+        }
+        fill.shading = self.shading_dictionary(spread, &coords, t0, t1).into();
+        fill.matrix = m;
+        Some(fill)
+    }
+
+    /// The entries of the shading of the gradient, of the coordinates and the
+    /// values t0 to t1 of its function: the stops from 0 to 1, and, past
+    /// them, their copies for a gradient that reflects or repeats, each copy
+    /// a value of t long. Its tokens are separated by spaces.
+    fn shading_dictionary(&self, spread: u8, coords: &[f64], t0: f64, t1: f64) -> String {
+        struct Piece {
+            from: f64,
+            c0: i64,
+            c1: i64,
+        }
+        let (Some(&first), Some(&last)) = (self.stops.first(), self.stops.last()) else { return String::new() };
+        // The stops, from 0 to 1, the first color before the first stop and
+        // the last one after the last
+        let mut stops = Vec::with_capacity(self.stops.len() + 2);
+        if first.offset > 0.0 {
+            stops.push(Stop { offset: 0.0, color: first.color, opacity: 0.0 });
+        }
+        stops.extend_from_slice(&self.stops);
+        if last.offset < 1.0 {
+            stops.push(Stop { offset: 1.0, color: last.color, opacity: 0.0 });
+        }
+        let mut pieces: Vec<Piece> = Vec::new();
+        let mut k = t0;
+        while k < t1 {
+            let reflected = spread == SPREAD_REFLECT && (k.abs() as i64) % 2 == 1;
+            for pair in stops.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                if b.offset <= a.offset {
+                    continue; // A hard edge: the next piece starts in the next color
+                }
+                if reflected {
+                    pieces.push(Piece { from: k + 1.0 - b.offset, c0: b.color, c1: a.color });
+                } else {
+                    pieces.push(Piece { from: k + a.offset, c0: a.color, c1: b.color });
+                }
+            }
+            k += 1.0;
+        }
+        if spread == SPREAD_REFLECT {
+            // The pieces of a reflected copy run backwards: in order of where
+            // they start
+            let mut i = 0;
+            while i < pieces.len() {
+                let mut j = i + 1;
+                while j < pieces.len() && pieces[j].from < pieces[j - 1].from {
+                    j += 1;
+                }
+                pieces[i..j].reverse();
+                i = j;
+            }
+        }
+        let mut buf = String::with_capacity(256 + pieces.len() * 96);
+        let number = |buf: &mut String, v: f64| {
+            append_precise(buf, f(v));
+            buf.push(' ');
+        };
+        let rgb = |buf: &mut String, c: i64| {
+            buf.push_str("[ ");
+            number(buf, ((c >> 16) & 0xff) as f64 / 255.0);
+            number(buf, ((c >> 8) & 0xff) as f64 / 255.0);
+            number(buf, (c & 0xff) as f64 / 255.0);
+            buf.push_str("] ");
+        };
+        buf.push_str(if coords.len() == 4 { "/ShadingType 2" } else { "/ShadingType 3" });
+        buf.push_str(" /ColorSpace /DeviceRGB /Coords [ ");
+        for &v in coords {
+            number(&mut buf, v);
+        }
+        buf.push_str("] /Domain [ ");
+        number(&mut buf, t0);
+        number(&mut buf, t1);
+        buf.push_str("] /Function << /FunctionType 3 /Domain [ ");
+        number(&mut buf, t0);
+        number(&mut buf, t1);
+        buf.push_str("] /Functions [ ");
+        for p in &pieces {
+            buf.push_str("<< /FunctionType 2 /Domain [ 0 1 ] /C0 ");
+            rgb(&mut buf, p.c0);
+            buf.push_str("/C1 ");
+            rgb(&mut buf, p.c1);
+            buf.push_str("/N 1 >> ");
+        }
+        buf.push_str("] /Bounds [ ");
+        for p in pieces.iter().skip(1) {
+            number(&mut buf, p.from);
+        }
+        buf.push_str("] /Encode [ ");
+        for _ in &pieces {
+            buf.push_str("0 1 ");
+        }
+        buf.push_str("] >> /Extend [ true true ]");
+        buf
+    }
+}
+
+/// The bounding box of the shape of the operations, x0, y0, x1 and y1: of its
+/// points and of the farthest reach of its curves, not of their control
+/// points; None for a shape of no points
+pub fn bounds(operations: &[PathOp]) -> Option<(f64, f64, f64, f64)> {
+    let (mut x0, mut y0) = (f64::INFINITY, f64::INFINITY);
+    let (mut x1, mut y1) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut add = |x: f64, y: f64| {
+        (x0, y0) = (min(x0, x), min(y0, y));
+        (x1, y1) = (max(x1, x), max(y1, y));
+    };
+    let (mut px, mut py) = (0.0, 0.0);
+    for op in operations {
+        match op.cmd {
+            'M' | 'L' => add(op.x, op.y),
+            'C' => {
+                let (ax, bx) = cubic_reach(px, op.x1, op.x2, op.x);
+                let (ay, by) = cubic_reach(py, op.y1, op.y2, op.y);
+                add(ax, ay);
+                add(bx, by);
+            }
+            _ => continue,
+        }
+        (px, py) = (op.x, op.y);
+    }
+    (x0 <= x1 && y0 <= y1).then_some((x0, y0, x1, y1))
+}
+
+/// The least and the greatest value of a cubic Bézier of the four values, at
+/// its ends and where its derivative is zero
+fn cubic_reach(p0: f64, p1: f64, p2: f64, p3: f64) -> (f64, f64) {
+    let (mut lo, mut hi) = (min(p0, p3), max(p0, p3));
+    let mut at = |t: f64| {
+        let u = 1.0 - t;
+        let v = (u * u) * (u * p0) + (3.0 * u) * (u * (t * p1)) + (3.0 * u) * (t * (t * p2)) + (t * t) * (t * p3);
+        (lo, hi) = (min(lo, v), max(hi, v));
+    };
+    // The derivative over 3: a t² + b t + c
+    let a = -p0 + 3.0 * p1 - 3.0 * p2 + p3;
+    let b = 2.0 * p0 - 4.0 * p1 + 2.0 * p2;
+    let c = p1 - p0;
+    if a.abs() < 1e-12 {
+        if b != 0.0 {
+            let t = -c / b;
+            if t > 0.0 && t < 1.0 {
+                at(t);
+            }
+        }
+        return (lo, hi);
+    }
+    let d = b * b - (4.0 * a) * c;
+    if d < 0.0 {
+        return (lo, hi);
+    }
+    let s = d.sqrt();
+    for t in [(-b + s) / (2.0 * a), (-b - s) / (2.0 * a)] {
+        if t > 0.0 && t < 1.0 {
+            at(t);
+        }
+    }
+    (lo, hi)
+}
+
+/// The points of the operations, their control points too, moved by the
+/// matrix: a hull of the shape, for how far a gradient goes
+fn corners(operations: &[PathOp], m: &Matrix) -> Vec<[f64; 2]> {
+    let mut points = Vec::with_capacity(operations.len() * 3);
+    let mut add = |x: f64, y: f64| points.push([m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+    for op in operations {
+        match op.cmd {
+            'C' => {
+                add(op.x1, op.y1);
+                add(op.x2, op.y2);
+                add(op.x, op.y);
+            }
+            'M' | 'L' => add(op.x, op.y),
+            _ => {}
+        }
+    }
+    points
+}
+
+/// The inverse of a matrix, or the identity for one that flattens
+fn inverse(m: &Matrix) -> Matrix {
+    let det = determinant(m);
+    if det == 0.0 {
+        return IDENTITY;
+    }
+    let (a, b, c, d) = (m[3] / det, -m[1] / det, -m[2] / det, m[0] / det);
+    [a, b, c, d, -(a * m[4] + c * m[5]), -(b * m[4] + d * m[5])]
+}

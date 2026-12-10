@@ -174,7 +174,9 @@ fn draw_path(p: &mut PageRef, image: &SvgImage, path: &SvgPath) {
     }
     for pass in 0..2 {
         let stroke_pass = (pass == 0) == path.stroke_first;
-        if !stroke_pass && fill {
+        if !stroke_pass && fill && path.gradient.is_some() {
+            fill_gradient(p, image, path);
+        } else if !stroke_pass && fill {
             p.set_brush_color(path.fill);
             append_operations(p, image, &path.operations, false);
             p.s(if path.even_odd { "f*\n" } else { "f\n" });
@@ -189,6 +191,31 @@ fn draw_path(p: &mut PageRef, image: &SvgImage, path: &SvgPath) {
     if state {
         p.restore_graphics_state();
     }
+}
+
+/// fillGradient: the path filled with its gradient, the shading painted
+/// inside the path as a clip, in the space of the gradient's coordinates,
+/// which the matrix takes to the image's and cm to the page's
+fn fill_gradient(p: &mut PageRef, image: &SvgImage, path: &SvgPath) {
+    let Some(gradient) = &path.gradient else { return };
+    let m = gradient.matrix;
+    p.save_graphics_state();
+    append_operations(p, image, &path.operations, false);
+    p.s(if path.even_odd { "W*\nn\n" } else { "W\nn\n" });
+    for v in [m[0], -m[1], m[2], -m[3]] {
+        let t = p.precise(f(v));
+        p.s(&t);
+        p.s(" ");
+    }
+    p.float(f(m[4] + image.x));
+    p.s(" ");
+    p.float(f(p.height() - image.y - m[5]));
+    p.s(" cm\n");
+    let n = p.core.shading_number(&gradient.shading);
+    p.s("/Sh");
+    p.integer(n);
+    p.s(" sh\n");
+    p.restore_graphics_state();
 }
 
 /// clip: the clip paths, each a path of shapes or the glyphs of its texts

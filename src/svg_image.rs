@@ -4,6 +4,7 @@
 use crate::color_names::color_of;
 use crate::font::{Font, FontId, f};
 use crate::strings::{fields, quote, quote_bytes, trim_space};
+use crate::svg_gradient::{Gradient, GradientFill, read_gradients};
 use crate::svg_path_data::{PathOp, after_exponent, is_svg_space, new_path_op, parse_go_float};
 use crate::trig;
 use crate::xml_parser::{NodeId, XmlDoc};
@@ -98,6 +99,10 @@ pub struct State {
     pub clips: Vec<Clip>,
     pub choices: Vec<Choice>,
     pub paints: Rc<HashMap<String, i64>>,
+    /// The gradients, by id, shared by every state, and the one the fill
+    /// is, or None
+    pub gradients: Rc<HashMap<String, Rc<Gradient>>>,
+    pub fill_gradient: Option<Rc<Gradient>>,
     pub font_size: f64,
     pub font_weight: f64,
     pub parent_font_size: f64,
@@ -143,6 +148,8 @@ pub fn new_state() -> State {
         clips: Vec::new(),
         choices: Vec::new(),
         paints: Rc::new(HashMap::new()),
+        gradients: Rc::new(HashMap::new()),
+        fill_gradient: None,
         font_size: 16.0,
         font_weight: 400.0,
         parent_font_size: 0.0,
@@ -323,6 +330,8 @@ pub struct SvgPath {
     pub text: Option<Rc<RefCell<SvgText>>>,
     pub parts: Vec<Clip>,
     pub glyphs: i64,
+    /// The gradient the fill is, or None for its color
+    pub gradient: Option<GradientFill>,
 }
 
 pub fn new_path(operations: Vec<PathOp>) -> SvgPath {
@@ -330,6 +339,7 @@ pub fn new_path(operations: Vec<PathOp>) -> SvgPath {
         text: None,
         parts: Vec::new(),
         glyphs: 0,
+        gradient: None,
         operations,
         fill: NONE,
         stroke: NONE,
@@ -457,7 +467,7 @@ fn parse_hex(value: &str, hex: &[u8]) -> Result<i64, String> {
 }
 
 /// A color and its alpha, or None for none; an error for #… of bad digits
-fn parse_svg_color(value: &str) -> Result<Option<(i64, f64)>, String> {
+pub(crate) fn parse_svg_color(value: &str) -> Result<Option<(i64, f64)>, String> {
     if let Some(h) = value.strip_prefix('#') {
         let mut hex = h.as_bytes().to_vec();
         if hex.len() == 3 || hex.len() == 4 {
@@ -679,6 +689,10 @@ fn set_property(state: &mut State, name: &str, value: &str) -> Result<(), String
             if let Some((c, a, current)) = paint {
                 if name == "fill" {
                     (state.fill, state.fill_alpha, state.fill_current) = (c, a, current);
+                    state.fill_gradient = None;
+                    if value.starts_with("url(") {
+                        state.fill_gradient = state.gradients.get(&svg_url_id(value)).cloned();
+                    }
                 } else {
                     (state.stroke, state.stroke_alpha, state.stroke_current) = (c, a, current);
                 }
@@ -913,11 +927,11 @@ fn transform_all(m: &Matrix, ops: &mut [PathOp]) {
     }
 }
 
-fn determinant(m: &Matrix) -> f64 {
+pub(crate) fn determinant(m: &Matrix) -> f64 {
     m[0] * m[3] - m[1] * m[2]
 }
 
-fn parse_svg_transform(text: &str) -> Option<Matrix> {
+pub(crate) fn parse_svg_transform(text: &str) -> Option<Matrix> {
     let mut matrix = IDENTITY;
     // The rest a slice of the text, not a copy of it for each function (a
     // long transform's copies took time that grew with its square)
@@ -983,7 +997,7 @@ pub fn attribute<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a st
     None
 }
 
-fn svg_href(attrs: &[(String, String)]) -> String {
+pub(crate) fn svg_href(attrs: &[(String, String)]) -> String {
     let (mut href, mut found) = (String::new(), false);
     for (name, value) in attrs {
         let local = name.find(':').map_or(name.as_str(), |c| &name[c + 1..]);
@@ -1261,7 +1275,7 @@ fn viewport_length(value: Option<&str>, whole: f64, given: f64) -> f64 {
 }
 
 /// The length of (p, q), scaled by the larger so that it does not overflow
-fn hypot(p: f64, q: f64) -> f64 {
+pub(crate) fn hypot(p: f64, q: f64) -> f64 {
     let (mut p, mut q) = (p.abs(), q.abs());
     if p.is_infinite() || q.is_infinite() {
         return f64::INFINITY;
@@ -1848,6 +1862,7 @@ impl<'a> Reader<'a> {
         }
         let mut svg = new_state();
         svg.paints = Rc::new(self.gradient_colors()?);
+        svg.gradients = Rc::new(read_gradients(self.doc, &self.ids)?);
         self.stack = vec![Rc::new(svg)];
         self.draw(document, false)
     }
@@ -2096,6 +2111,20 @@ impl<'a> Reader<'a> {
         path.stroke = if state.stroke_current { state.color } else { state.stroke };
         path.fill_alpha = drawn_fill_alpha(state);
         path.stroke_alpha = drawn_stroke_alpha(state);
+        // A fill of a gradient: its shading, or its one color, at the opacity
+        // of its stops, in the space of the shape as it is before it is moved
+        if let Some(gradient) = &state.fill_gradient
+            && !state.fill_current
+            && path.fill != NONE
+            && let Some(fill) = gradient.fill(state, &operations)
+        {
+            path.fill_alpha = f(path.fill_alpha * fill.alpha);
+            if fill.solid {
+                path.fill = fill.color;
+            } else {
+                path.gradient = Some(fill);
+            }
+        }
         if path.fill_alpha == 0.0 {
             path.fill = NONE;
         }
@@ -2544,6 +2573,7 @@ impl<'a> Reader<'a> {
         );
         let mut base = new_state();
         base.paints = state.paints.clone();
+        base.gradients = state.gradients.clone();
         base.clips = state.clips.clone();
         base.choices = state.choices.clone();
         base.matrix = m;
@@ -2576,7 +2606,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-fn is_gradient(n: &crate::xml_parser::XmlNode) -> bool {
+pub(crate) fn is_gradient(n: &crate::xml_parser::XmlNode) -> bool {
     n.local_name() == "linearGradient" || n.local_name() == "radialGradient"
 }
 
@@ -2802,6 +2832,15 @@ impl SvgImage {
                 text.matrix =
                     [m[0] * ax, m[1] * ay, m[2] * ax, m[3] * ay, (m[4] - bx[0]) * ax + ox, (m[5] - bx[1]) * ay + oy];
             }
+            if let Some(gradient) = &mut path.gradient {
+                let v = if uniform {
+                    [sx, 0.0, 0.0, sy, f(-bx[0] * sx) + tx, f(-bx[1] * sy) + ty]
+                } else {
+                    let (ax, ay) = (f(w / bx[2]), f(h / bx[3]));
+                    [ax, 0.0, 0.0, ay, -f(bx[0] * ax), -f(bx[1] * ay)]
+                };
+                gradient.matrix = multiply(&v, &gradient.matrix);
+            }
             for op in &mut path.operations {
                 if uniform {
                     op.x = f(f(f(op.x - bx[0]) * sx) + tx);
@@ -2863,6 +2902,9 @@ impl SvgImage {
                 for v in text.matrix.iter_mut() {
                     *v *= factor;
                 }
+            }
+            if let Some(gradient) = &mut path.gradient {
+                gradient.matrix = multiply(&[factor, 0.0, 0.0, factor, 0.0, 0.0], &gradient.matrix);
             }
             for op in &mut path.operations {
                 op.x1 = f(op.x1 * factor);

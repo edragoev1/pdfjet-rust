@@ -3,7 +3,7 @@
 //! of the page.
 
 use crate::characters::{is_control, is_ignorable, is_right_to_left};
-use crate::fastfloat::{NOT_WRITABLE, format_float32, is_writable, push_float32};
+use crate::fastfloat::{NOT_WRITABLE, append_precise, format_float32, is_writable, push_float32};
 use crate::font::{Font, FontId, PLAIN_END, f, font_of, letter_of_isolated_form, letters_of};
 use crate::otf::is_mark;
 use crate::pdf::{AnnotId, Annotation, Core, ElemId, Heading, StructElement, hex_of};
@@ -756,28 +756,14 @@ impl PageRef<'_> {
     }
 
     /// A number to five decimals
-    fn precise(&mut self, value: f64) -> String {
+    pub fn precise(&mut self, value: f64) -> String {
         if !is_writable(value) {
             self.core.fail(NOT_WRITABLE);
             return "0".into();
         }
-        let scaled = value.abs() * 100000.0;
-        let mut units = scaled.trunc() as i64;
-        if scaled - units as f64 >= 0.5 {
-            units += 1;
-        }
-        let mut out = if value < 0.0 && units > 0 { "-".to_string() } else { String::new() };
-        out += &(units / 100000).to_string();
-        let mut fraction = units % 100000;
-        if fraction == 0 {
-            return out;
-        }
-        let mut digits = 5;
-        while fraction % 10 == 0 {
-            fraction /= 10;
-            digits -= 1;
-        }
-        format!("{out}.{fraction:0digits$}")
+        let mut out = String::new();
+        append_precise(&mut out, value);
+        out
     }
 
     pub fn draw_svg_text(&mut self, font: FontId, size: f64, text: &[u32], tm: &[f64], mode: i64) {

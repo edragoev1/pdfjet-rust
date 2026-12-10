@@ -258,6 +258,9 @@ pub struct Core {
     pub annots: Vec<Annotation>,
     states: HashMap<String, i64>,
     state_list: Vec<String>,
+    /// The shadings of the gradients of SVG images, by their entries: their
+    /// numbers, /Sh1 and on
+    shadings: HashMap<String, i64>,
     pub headings: Vec<Heading>,
     failure: Option<String>,
     /// The first error thrown: the drawing stops at it
@@ -326,6 +329,17 @@ impl Core {
         let n = self.state_list.len() as i64 + 1;
         self.states.insert(state.clone(), n);
         self.state_list.push(state);
+        n
+    }
+
+    /// The number of the shading of the entries, /Sh1 and on, one for each
+    /// shading however often it is drawn: the gradients of SVG images
+    pub fn shading_number(&mut self, shading: &str) -> i64 {
+        if let Some(&n) = self.shadings.get(shading) {
+            return n;
+        }
+        let n = self.shadings.len() as i64 + 1;
+        self.shadings.insert(shading.to_string(), n);
         n
     }
 
@@ -528,6 +542,7 @@ impl Pdf {
             annots: Vec::new(),
             states: HashMap::new(),
             state_list: Vec::new(),
+            shadings: HashMap::new(),
             headings: Vec::new(),
             failure: failure.map(String::from),
             thrown: None,
@@ -931,6 +946,19 @@ impl Pdf {
             }
             t += ">>\n";
             c.s(&t);
+        }
+        if !c.shadings.is_empty() {
+            // Written once, as the PDF is completed: taken, not copied, as
+            // a shading may be long
+            let mut shadings: Vec<(String, i64)> = std::mem::take(&mut c.shadings).into_iter().collect();
+            shadings.sort_by_key(|e| e.1);
+            c.s("/Shading <<\n");
+            for (shading, n) in shadings {
+                c.s(&format!("/Sh{n} << "));
+                c.s(&shading);
+                c.s(" >>\n");
+            }
+            c.s(">>\n");
         }
         c.s(">>\n");
         c.end_obj();
