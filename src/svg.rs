@@ -4,10 +4,11 @@
 //! Markdown to PDF reads it) has it drawn in a regular font and a bold one.
 
 use crate::draw::{Drawing, El};
-use crate::fastfloat::is_writable;
+use crate::fastfloat::{NOT_WRITABLE, append_float32, append_precise, format_float32, is_writable};
 use crate::font::{FontId, f};
 use crate::page::{BUTT, MITER_JOIN, PageRef};
 use crate::pdf::{PageId, Pdf};
+use crate::svg_gradient::bounds;
 use crate::svg_image::{
     Clip, NONE, SVG_MITER_LIMIT, SvgImage, SvgPath, SvgText, dash_phase, decode_svg, run_clips, runes_of,
 };
@@ -195,22 +196,50 @@ fn draw_path(p: &mut PageRef, image: &SvgImage, path: &SvgPath) {
 
 /// fillGradient: the path filled with its gradient, the shading painted
 /// inside the path as a clip, in the space of the gradient's coordinates,
-/// which the matrix takes to the image's and cm to the page's
+/// which the matrix takes to the image's and cm to the page's; a fade, the
+/// shading of the opacities of the stops painted the same, is the soft mask
+/// of the fill
 fn fill_gradient(p: &mut PageRef, image: &SvgImage, path: &SvgPath) {
     let Some(gradient) = &path.gradient else { return };
     let m = gradient.matrix;
+    let height = p.height();
+    let values = [f(m[0]), f(-m[1]), f(m[2]), f(-m[3]), f(m[4] + image.x), f(height - image.y - m[5])];
+    let mut cm = String::with_capacity(96);
+    for (i, &v) in values.iter().enumerate() {
+        if !is_writable(v) {
+            p.core.fail(NOT_WRITABLE);
+            return;
+        }
+        if i < 4 {
+            append_precise(&mut cm, v);
+        } else {
+            append_float32(&mut cm, v);
+        }
+        if i < 5 {
+            cm.push(' ');
+        }
+    }
+    cm.push_str(" cm\n");
     p.save_graphics_state();
+    if let Some(mask) = &gradient.mask
+        && let Some((x0, y0, x1, y1)) = bounds(&path.operations)
+    {
+        let bbox = [
+            f((x0 + image.x).floor()),
+            f((height - image.y - y1).floor()),
+            f((x1 + image.x).ceil()),
+            f((height - image.y - y0).ceil()),
+        ]
+        .map(format_float32)
+        .join(" ");
+        let n = p.core.soft_mask_number(mask, &format!("{cm}/Sh1 sh\n"), &bbox);
+        p.s("/SM");
+        p.integer(n);
+        p.s(" gs\n");
+    }
     append_operations(p, image, &path.operations, false);
     p.s(if path.even_odd { "W*\nn\n" } else { "W\nn\n" });
-    for v in [m[0], -m[1], m[2], -m[3]] {
-        let t = p.precise(f(v));
-        p.s(&t);
-        p.s(" ");
-    }
-    p.float(f(m[4] + image.x));
-    p.s(" ");
-    p.float(f(p.height() - image.y - m[5]));
-    p.s(" cm\n");
+    p.s(&cm);
     let n = p.core.shading_number(&gradient.shading);
     p.s("/Sh");
     p.integer(n);

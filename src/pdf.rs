@@ -261,6 +261,11 @@ pub struct Core {
     /// The shadings of the gradients of SVG images, by their entries: their
     /// numbers, /Sh1 and on
     shadings: HashMap<String, i64>,
+    /// The graphics states of the fades of SVG images, by their masks: the
+    /// numbers of their objects
+    soft_masks: HashMap<String, i64>,
+    /// Whether content streams are compressed, as the PDF's options say
+    pub compression: bool,
     pub headings: Vec<Heading>,
     failure: Option<String>,
     /// The first error thrown: the drawing stops at it
@@ -340,6 +345,34 @@ impl Core {
         }
         let n = self.shadings.len() as i64 + 1;
         self.shadings.insert(shading.to_string(), n);
+        n
+    }
+
+    /// The number of the object of the graphics state whose soft mask is the
+    /// luminosity of the shading of the entries, painted with the content in
+    /// the box: the fade of a gradient of an SVG image. The mask is a
+    /// transparency group, a form XObject of its own, and the graphics state
+    /// another object, which refers to it; one of each for each mask, box and
+    /// content however often it is drawn. The name is /SM and the number.
+    pub fn soft_mask_number(&mut self, shading: &str, content: &str, bbox: &str) -> i64 {
+        let key = format!("{bbox}\n{content}\n{shading}");
+        if let Some(&n) = self.soft_masks.get(&key) {
+            return n;
+        }
+        self.new_obj();
+        self.s("<<\n/Type /XObject\n/Subtype /Form\n/BBox [");
+        self.s(bbox);
+        self.s("]\n/Group << /S /Transparency /CS /DeviceGray >>\n/Resources << /Shading << /Sh1 << ");
+        self.s(shading);
+        self.s(" >> >> >>\n");
+        self.stream(content.as_bytes(), self.compression);
+        self.end_obj();
+        let group = self.obj_number();
+        self.new_obj();
+        self.s(&format!("<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G {group} 0 R >> >>\n"));
+        self.end_obj();
+        let n = self.obj_number();
+        self.soft_masks.insert(key, n);
         n
     }
 
@@ -543,6 +576,8 @@ impl Pdf {
             states: HashMap::new(),
             state_list: Vec::new(),
             shadings: HashMap::new(),
+            soft_masks: HashMap::new(),
+            compression: options.compression,
             headings: Vec::new(),
             failure: failure.map(String::from),
             thrown: None,
@@ -939,10 +974,17 @@ impl Pdf {
             t += ">>\n";
             c.s(&t);
         }
-        if !c.state_list.is_empty() {
+        if !c.state_list.is_empty() || !c.soft_masks.is_empty() {
             let mut t = String::from("/ExtGState <<\n");
             for (i, state) in c.state_list.iter().enumerate() {
                 t += &format!("/GS{} <<{state}>>\n", i + 1);
+            }
+            // The fades, each an object of its own, as its mask refers to an
+            // object
+            let mut masks: Vec<i64> = c.soft_masks.values().copied().collect();
+            masks.sort_unstable();
+            for n in masks {
+                t += &format!("/SM{n} {n} 0 R\n");
             }
             t += ">>\n";
             c.s(&t);

@@ -4,7 +4,9 @@
 //! (FunctionType 3) of exponential ones (FunctionType 2), as the SVG 1.1
 //! specification, chapter 13, and the PDF specification, ISO 32000-1, 8.7.4.5
 //! and 7.10, describe them. The fill of a shape is the shading painted with sh
-//! inside the shape as a clip.
+//! inside the shape as a clip. Stops of different opacities fade the fill:
+//! the shading of their opacities, in gray, is a soft mask of luminosity. An
+//! image spends at most MAX_IMAGE_PIECES pieces of shadings.
 //!
 //! The numbers are those of Go's svggradient.go, each operation in its order:
 //! Rust neither fuses a multiplication with an addition nor reorders them, so
@@ -35,6 +37,15 @@ const MAX_STOPS: usize = 256;
 const MAX_SHADING_PIECES: f64 = 4096.0;
 const MAX_GRADIENT_COPIES: f64 = 512.0;
 
+/// The most pieces of the shadings of an SVG image, those of its fades
+/// counted too, and the most it has drawn before its gradients that reflect
+/// or repeat are drawn padded: a small file of many shapes, each filled with
+/// a gradient of many copies, would make a PDF of hundreds of megabytes. A
+/// fill past the most is drawn in the mean color of its stops, as when it has
+/// no shading.
+const MAX_IMAGE_PIECES: f64 = 65536.0;
+const MAX_IMAGE_COPYING: f64 = 32768.0;
+
 /// A stop of a gradient: where it is, from 0 to 1, its color and its opacity,
 /// its stop-opacity times the alpha of its stop-color
 #[derive(Clone, Copy)]
@@ -62,10 +73,13 @@ pub struct Gradient {
 /// its dictionary, and the matrix from the space of its coordinates to that
 /// of the svg element; or, for a gradient that draws one color, solid, that
 /// color. alpha is the opacity the fill is drawn with, the stops' one
-/// opacity, or their mean when they differ.
+/// opacity, or their mean when they differ and the fill is one color. When
+/// the opacities of the stops of a shading differ, mask is the shading of
+/// them, in gray, that fades the fill as a soft mask, and alpha 1.
 #[derive(Clone)]
 pub struct GradientFill {
     pub shading: Rc<str>,
+    pub mask: Option<Rc<str>>,
     pub matrix: Matrix,
     pub solid: bool,
     pub color: i64,
@@ -98,6 +112,12 @@ fn max(x: f64, y: f64) -> f64 {
         return if x.is_sign_negative() { y } else { x };
     }
     if x > y { x } else { y }
+}
+
+/// int(v) of Go on amd64 (CVTTSD2SQ): a float truncated, and a NaN or one out
+/// of range the least int64, as the count of pieces of Go takes it
+fn go_int(v: f64) -> i64 {
+    if v.is_nan() || v >= 9223372036854775808.0 || v < -9223372036854775808.0 { i64::MIN } else { v as i64 }
 }
 
 /// The gradients of the file, by their ids: each with the attributes and the
@@ -243,15 +263,17 @@ impl Gradient {
     /// How the shape of the operations, in the user space of the state, is
     /// filled with the gradient, or None when it is not drawn with it: a
     /// shape of no width or height for a gradient of objectBoundingBox, or a
-    /// transform that flattens it
-    pub fn fill(&self, state: &State, operations: &[PathOp]) -> Option<GradientFill> {
-        self.fill_spread(self.spread, state, operations)
+    /// transform that flattens it. spent is the number of pieces of the
+    /// shadings of the image so far, which the fill adds its own to.
+    pub fn fill(&self, state: &State, operations: &[PathOp], spent: &mut i64) -> Option<GradientFill> {
+        self.fill_spread(self.spread, state, operations, spent)
     }
 
-    fn fill_spread(&self, spread: u8, state: &State, operations: &[PathOp]) -> Option<GradientFill> {
+    fn fill_spread(&self, spread: u8, state: &State, operations: &[PathOp], spent: &mut i64) -> Option<GradientFill> {
         let first = self.stops.first()?;
         let last = *self.stops.last()?;
-        let mut fill = GradientFill { shading: Rc::from(""), matrix: IDENTITY, solid: false, color: 0, alpha: 0.0 };
+        let mut fill =
+            GradientFill { shading: Rc::from(""), mask: None, matrix: IDENTITY, solid: false, color: 0, alpha: 0.0 };
         fill.alpha = first.opacity;
         let mut sum = 0.0;
         let mut same = true;
@@ -264,9 +286,9 @@ impl Gradient {
         if !same {
             fill.alpha = sum / self.stops.len() as f64;
         }
-        // A gradient of one color, of one stop or of stops of the same color,
-        // is that color
-        if self.stops.iter().all(|s| s.color == last.color) {
+        // A gradient of one color and one opacity, of one stop or of stops of
+        // the same color and opacity, is that color
+        if same && self.stops.iter().all(|s| s.color == last.color) {
             (fill.solid, fill.color) = (true, last.color);
             return Some(fill);
         }
@@ -357,11 +379,26 @@ impl Gradient {
             }
             vec![x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy]
         };
-        if t1 - t0 > MAX_GRADIENT_COPIES || (t1 - t0) * (self.stops.len() + 1) as f64 > MAX_SHADING_PIECES {
+        let mut pieces = (t1 - t0) * (self.stops.len() + 1) as f64;
+        if t1 - t0 > MAX_GRADIENT_COPIES || pieces > MAX_SHADING_PIECES {
             // Too many reflections or repeats to draw: padded instead
-            return self.fill_spread(SPREAD_PAD, state, operations);
+            return self.fill_spread(SPREAD_PAD, state, operations, spent);
         }
-        fill.shading = self.shading_dictionary(spread, &coords, t0, t1).into();
+        if !same {
+            pieces *= 2.0; // The mask, as many pieces again
+        }
+        if spread != SPREAD_PAD && *spent as f64 + pieces > MAX_IMAGE_COPYING {
+            return self.fill_spread(SPREAD_PAD, state, operations, spent);
+        }
+        if *spent as f64 + pieces > MAX_IMAGE_PIECES {
+            return None;
+        }
+        *spent = spent.wrapping_add(go_int(pieces));
+        fill.shading = self.shading_dictionary(spread, &coords, t0, t1, false).into();
+        if !same {
+            fill.mask = Some(self.shading_dictionary(spread, &coords, t0, t1, true).into());
+            fill.alpha = 1.0;
+        }
         fill.matrix = m;
         Some(fill)
     }
@@ -370,22 +407,22 @@ impl Gradient {
     /// values t0 to t1 of its function: the stops from 0 to 1, and, past
     /// them, their copies for a gradient that reflects or repeats, each copy
     /// a value of t long. Its tokens are separated by spaces.
-    fn shading_dictionary(&self, spread: u8, coords: &[f64], t0: f64, t1: f64) -> String {
+    fn shading_dictionary(&self, spread: u8, coords: &[f64], t0: f64, t1: f64, opacity: bool) -> String {
         struct Piece {
             from: f64,
-            c0: i64,
-            c1: i64,
+            s0: Stop,
+            s1: Stop,
         }
         let (Some(&first), Some(&last)) = (self.stops.first(), self.stops.last()) else { return String::new() };
         // The stops, from 0 to 1, the first color before the first stop and
         // the last one after the last
         let mut stops = Vec::with_capacity(self.stops.len() + 2);
         if first.offset > 0.0 {
-            stops.push(Stop { offset: 0.0, color: first.color, opacity: 0.0 });
+            stops.push(Stop { offset: 0.0, ..first });
         }
         stops.extend_from_slice(&self.stops);
         if last.offset < 1.0 {
-            stops.push(Stop { offset: 1.0, color: last.color, opacity: 0.0 });
+            stops.push(Stop { offset: 1.0, ..last });
         }
         let mut pieces: Vec<Piece> = Vec::new();
         let mut k = t0;
@@ -397,9 +434,9 @@ impl Gradient {
                     continue; // A hard edge: the next piece starts in the next color
                 }
                 if reflected {
-                    pieces.push(Piece { from: k + 1.0 - b.offset, c0: b.color, c1: a.color });
+                    pieces.push(Piece { from: k + 1.0 - b.offset, s0: b, s1: a });
                 } else {
-                    pieces.push(Piece { from: k + a.offset, c0: a.color, c1: b.color });
+                    pieces.push(Piece { from: k + a.offset, s0: a, s1: b });
                 }
             }
             k += 1.0;
@@ -422,15 +459,26 @@ impl Gradient {
             append_precise(buf, f(v));
             buf.push(' ');
         };
-        let rgb = |buf: &mut String, c: i64| {
+        // The stop's color, or, for the shading of the opacities, its
+        // opacity, in gray
+        let value = |buf: &mut String, stop: &Stop| {
             buf.push_str("[ ");
-            number(buf, ((c >> 16) & 0xff) as f64 / 255.0);
-            number(buf, ((c >> 8) & 0xff) as f64 / 255.0);
-            number(buf, (c & 0xff) as f64 / 255.0);
+            if opacity {
+                number(buf, stop.opacity);
+            } else {
+                let c = stop.color;
+                number(buf, ((c >> 16) & 0xff) as f64 / 255.0);
+                number(buf, ((c >> 8) & 0xff) as f64 / 255.0);
+                number(buf, (c & 0xff) as f64 / 255.0);
+            }
             buf.push_str("] ");
         };
         buf.push_str(if coords.len() == 4 { "/ShadingType 2" } else { "/ShadingType 3" });
-        buf.push_str(" /ColorSpace /DeviceRGB /Coords [ ");
+        buf.push_str(if opacity {
+            " /ColorSpace /DeviceGray /Coords [ "
+        } else {
+            " /ColorSpace /DeviceRGB /Coords [ "
+        });
         for &v in coords {
             number(&mut buf, v);
         }
@@ -443,9 +491,9 @@ impl Gradient {
         buf.push_str("] /Functions [ ");
         for p in &pieces {
             buf.push_str("<< /FunctionType 2 /Domain [ 0 1 ] /C0 ");
-            rgb(&mut buf, p.c0);
+            value(&mut buf, &p.s0);
             buf.push_str("/C1 ");
-            rgb(&mut buf, p.c1);
+            value(&mut buf, &p.s1);
             buf.push_str("/N 1 >> ");
         }
         buf.push_str("] /Bounds [ ");

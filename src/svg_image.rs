@@ -1828,6 +1828,9 @@ struct Reader<'a> {
     with_text: bool,
     /// A text of a clip path is read, for each element it clips
     clipping: bool,
+    /// The pieces of the shadings of the image's gradients so far, as
+    /// shadingPieces counts them
+    shading_pieces: i64,
 }
 
 #[derive(Default)]
@@ -2116,7 +2119,7 @@ impl<'a> Reader<'a> {
         if let Some(gradient) = &state.fill_gradient
             && !state.fill_current
             && path.fill != NONE
-            && let Some(fill) = gradient.fill(state, &operations)
+            && let Some(fill) = gradient.fill(state, &operations, &mut self.shading_pieces)
         {
             path.fill_alpha = f(path.fill_alpha * fill.alpha);
             if fill.solid {
@@ -2747,6 +2750,7 @@ impl SvgImage {
             size: ImageSize::default(),
             with_text: options.text,
             clipping: false,
+            shading_pieces: 0,
         };
         r.read(doc.root)?;
         let size = std::mem::take(&mut r.size);

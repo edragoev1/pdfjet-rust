@@ -1,10 +1,11 @@
 // The gradients of SVGs drawn as PDF shadings, as Go's svggradient_test.go
 // checks them, with the same expected strings: a linearGradient an axial
 // shading and a radialGradient a radial one, their stops, units,
-// transforms and spreads, a gradient of one color a fill of it, and one
-// shading for the shapes it fills alike. The engine draws on pages it makes
-// and has no PDF/A-1: Go's test of PDF/A-1 checks both of its compliances
-// here, and Go's test of a page that was read, a shading drawn on two pages.
+// transforms and spreads, a gradient of one color a fill of it, one shading
+// for the shapes it fills alike, a fade through a soft mask, and the budget
+// of shading pieces of an image. The engine draws on pages it makes and has
+// no PDF/A-1: Go's tests of PDF/A-1 check both of its compliances here, and
+// Go's tests of a page that was read, a shading and a fade on two pages.
 use pdfjet::pdf::{Compliance, Pdf, PdfOptions, joined};
 use pdfjet::svg::draw_svg_on;
 use pdfjet::svg_gradient::bounds;
@@ -204,4 +205,122 @@ fn odd_gradients_do_not_panic() {
         let _ = draw_svg_on(&mut pdf.page(page), &image, "alt", "en", None, None);
         let _ = pdf.complete();
     }
+}
+
+const FADE: &str =
+    r##"<stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff" stop-opacity="0"/>"##;
+
+#[test]
+fn stops_of_different_opacities_fade_the_fill_through_a_soft_mask() {
+    let (content, pdf) = gradient_pdf(
+        &format!(
+            r#"<svg width="200" height="100"><linearGradient id="g">{FADE}</linearGradient><rect x="20" y="10" width="100" height="50" fill="url(#g)"/></svg>"#
+        ),
+        Compliance::PdfUa1,
+    );
+    assert!(content.starts_with("q\n/SM"), "content {content:?}");
+    assert!(content.contains(" gs\n20 782 m\n"), "content {content:?}");
+    assert!(content.contains("W\nn\n100 0 0 -50 20 782 cm\n/Sh1 sh\nQ\n"), "content {content:?}");
+    assert!(!pdf.contains("/ca"));
+    for want in [
+        "/BBox [20 732 120 782]\n/Group << /S /Transparency /CS /DeviceGray >>\n\
+         /Resources << /Shading << /Sh1 << /ShadingType 2 /ColorSpace /DeviceGray /Coords [ 0 0 1 0 ] ",
+        "/C0 [ 1 ] /C1 [ 0 ] /N 1 >> ] /Bounds [ ] /Encode [ 0 1 ] >> /Extend [ true true ] >> >> >>\n\
+         /Length 30\n>>\nstream\n100 0 0 -50 20 782 cm\n/Sh1 sh\n\nendstream\n",
+        "<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G ",
+        "/C0 [ 1 0 0 ] /C1 [ 0 0 1 ] /N 1",
+    ] {
+        assert!(pdf.contains(want), "no {want:?}");
+    }
+}
+
+#[test]
+fn one_color_of_different_opacities_is_a_fade() {
+    let (content, pdf) = gradient_pdf(
+        r##"<svg width="100" height="100"><linearGradient id="g"><stop offset="0" stop-color="#fff" stop-opacity="0.8"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/></linearGradient><rect width="10" height="10" fill="url(#g)"/></svg>"##,
+        Compliance::PdfUa1,
+    );
+    assert!(content.contains("/Sh1 sh\n") && pdf.contains("/C0 [ 0.8 ] /C1 [ 0 ]"), "content {content:?}");
+}
+
+#[test]
+fn one_soft_mask_is_written_for_the_shapes_it_fades_alike() {
+    let (content, pdf) = gradient_pdf(
+        &format!(
+            r#"<svg width="100" height="100"><linearGradient id="g">{FADE}</linearGradient><rect width="10" height="10" fill="url(#g)"/><rect width="10" height="10" fill="url(#g)"/><rect x="50" width="30" height="20" fill="url(#g)"/></svg>"#
+        ),
+        Compliance::PdfUa1,
+    );
+    assert_eq!(content.matches("/SM").count(), 3, "content {content:?}");
+    assert_eq!(pdf.matches("/Subtype /Form").count(), 2);
+    assert_eq!(pdf.matches("/SMask").count(), 2);
+}
+
+// Go's PDF/A-1 test: the engine has no PDF/A-1, and both of its
+// compliances allow transparency, so a fade is the same in each
+#[test]
+fn a_fade_is_the_same_in_each_compliance() {
+    let svg = format!(
+        r#"<svg width="100" height="100"><linearGradient id="g">{FADE}</linearGradient><rect width="10" height="10" fill="url(#g)"/></svg>"#
+    );
+    let (ua_content, ua) = gradient_pdf(&svg, Compliance::PdfUa1);
+    let (a_content, a) = gradient_pdf(&svg, Compliance::PdfA3aUa1);
+    assert!(a_content == ua_content && a_content.contains(" gs\n"));
+    assert!(a.contains("/SMask") && ua.contains("/SMask"));
+}
+
+// Go's test of a page that was read: the engine draws on its own pages
+// only, whose resources are one dictionary; a fade drawn on two pages is
+// one soft mask there
+#[test]
+fn two_pages_share_the_soft_mask_in_the_resources() {
+    let svg = format!(
+        r#"<svg width="100" height="100"><linearGradient id="g">{FADE}</linearGradient><rect width="10" height="10" fill="url(#g)"/></svg>"#
+    );
+    let mut pdf = new_pdf(Compliance::PdfUa1);
+    let image = SvgImage::new(&svg).unwrap();
+    for _ in 0..2 {
+        let page = pdf.new_page(612.0, 792.0).unwrap();
+        draw_svg_on(&mut pdf.page(page), &image, "A gradient", "en", None, None).unwrap();
+    }
+    let pdf = String::from_utf8_lossy(&joined(pdf.complete().unwrap())).into_owned();
+    assert_eq!(pdf.matches("/SMask").count(), 1);
+    assert!(pdf.contains("/ExtGState <<\n/SM") && pdf.contains("/Shading <<\n/Sh1 << /ShadingType 2"));
+}
+
+#[test]
+fn an_image_of_many_copies_draws_the_gradients_past_its_budget_padded() {
+    // 7 stops reflected 511 times, 4088 pieces a rect: 8 rects spend 32704
+    let mut svg = String::from(
+        r#"<svg width="200" height="100"><linearGradient id="g" gradientUnits="userSpaceOnUse" x2="0.2" spreadMethod="reflect">"#,
+    );
+    for i in 0..7 {
+        svg += &format!(r##"<stop offset="{i}e-1" stop-color="#{}"/>"##, 100000 + i * 11111);
+    }
+    svg += "</linearGradient>";
+    for i in 0..10 {
+        svg += &format!(r#"<rect y="{i}" width="102.2" height="1" fill="url(#g)"/>"#);
+    }
+    svg += "</svg>";
+    let (_, pdf) = gradient_pdf(&svg, Compliance::PdfUa1);
+    assert_eq!(pdf.matches("/Domain [ 0 511 ]").count(), 2);
+    assert_eq!(pdf.matches("/ShadingType 2").count(), 2);
+}
+
+#[test]
+fn a_fill_past_the_budget_of_the_image_is_the_mean_color_of_its_stops() {
+    // 256 stops, 257 pieces a fill: 255 fills spend 65535, and the rest are a color
+    let mut svg = String::from(r#"<svg width="100" height="100"><linearGradient id="g">"#);
+    for i in 0..256 {
+        let color = if i % 2 == 0 { "#ffffff" } else { "#000000" };
+        svg += &format!(r#"<stop offset="{i}e-3" stop-color="{color}"/>"#);
+    }
+    svg += "</linearGradient>";
+    for _ in 0..260 {
+        svg += r#"<rect width="10" height="10" fill="url(#g)"/>"#;
+    }
+    svg += "</svg>";
+    let (content, _) = gradient_pdf(&svg, Compliance::PdfUa1);
+    assert_eq!(content.matches("/Sh1 sh\n").count(), 255);
+    assert!(content.matches(" re\n").count() + content.matches("f\n").count() > 0);
 }
