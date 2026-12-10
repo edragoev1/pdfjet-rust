@@ -514,9 +514,19 @@ fn split_runes(text: &[u32], sep: u32) -> Vec<Vec<u32>> {
     text.split(|&c| c == sep).map(|p| p.to_vec()).collect()
 }
 
+/// The words of the text, at its spaces and tabs; and, in text that is not
+/// Chinese or Japanese, at U+3000 IDEOGRAPHIC SPACE too, which some Korean
+/// input methods type between words: a space there, as U+0020 is. Chinese
+/// and Japanese keep it, as wide as a character, as in a name: 山田　太郎
 pub fn split_on_whitespace(text: &[u32]) -> Vec<Vec<u32>> {
-    text.split(|&c| c == 0x20 || (0x09..=0x0d).contains(&c)).filter(|w| !w.is_empty()).map(|w| w.to_vec()).collect()
+    let ideographic = !is_cjk(text);
+    text.split(|&c| c == 0x20 || (0x09..=0x0d).contains(&c) || (ideographic && c == IDEOGRAPHIC_SPACE))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_vec())
+        .collect()
 }
+
+const IDEOGRAPHIC_SPACE: u32 = 0x3000;
 
 /// Without the characters up to the space at both ends, as String.trim
 pub fn trim_space(text: &[u32]) -> &[u32] {
@@ -788,6 +798,24 @@ mod tests {
         let japanese: Vec<u32> = "日本語の文書".chars().map(|c| c as u32).collect();
         let chinese: Vec<u32> = "中文文件".chars().map(|c| c as u32).collect();
         assert!(is_cjk(&japanese) && is_cjk(&chinese), "Japanese or Chinese is not counted");
+    }
+
+    // Korean written with U+3000 between its words breaks there as at its
+    // spaces, its words whole; Japanese keeps U+3000 in its words
+    #[test]
+    fn korean_breaks_at_ideographic_spaces_keeping_its_words_whole() {
+        let spaced: Vec<u32> = KOREAN.chars().map(|c| c as u32).collect();
+        let wide: Vec<u32> = spaced.iter().map(|&c| if c == 0x20 { IDEOGRAPHIC_SPACE } else { c }).collect();
+        assert_eq!(split_on_whitespace(&wide), split_on_whitespace(&spaced), "the words");
+        let width = |t: &[u32]| 5.0 * t.len() as f64;
+        for w in [100.0, 150.0, 200.0] {
+            let got: Vec<Vec<u32>> = text_block_lines(&wide, w, &width, None).into_iter().map(|l| l.text).collect();
+            let want: Vec<Vec<u32>> = text_block_lines(&spaced, w, &width, None).into_iter().map(|l| l.text).collect();
+            assert_eq!(got, want, "at {w}, the lines");
+            assert_eq!(cell_lines(&wide, w, &width), cell_lines(&spaced, w, &width), "at {w}, a cell's lines");
+        }
+        let name: Vec<u32> = "山田\u{3000}太郎".chars().map(|c| c as u32).collect();
+        assert_eq!(split_on_whitespace(&name), vec![name.clone()], "a Japanese name is split");
     }
 
     // A right to left word in a block with no room for text, a padding of half
