@@ -324,3 +324,15 @@ fn a_fill_past_the_budget_of_the_image_is_the_mean_color_of_its_stops() {
     assert_eq!(content.matches("/Sh1 sh\n").count(), 255);
     assert!(content.matches(" re\n").count() + content.matches("f\n").count() > 0);
 }
+
+#[test]
+fn a_gradient_of_pieces_that_are_not_a_number_is_padded() {
+    // The inverse of the transform overflows: the reach of the reflection is
+    // infinity times 0, not a number
+    let (content, pdf) = gradient_pdf(
+        r#"<svg width="100" height="100"><linearGradient id="g" gradientUnits="userSpaceOnUse" x2="0" y2="1" gradientTransform="matrix(1e-300 0 0 1 1e9 0)" spreadMethod="reflect"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient><rect width="10" height="10" fill="url(#g)"/></svg>"#,
+        Compliance::PdfUa1,
+    );
+    assert!(content.contains("0 0 0 -1 1000000000 792 cm\n/Sh1 sh\n"), "content {content:?}");
+    assert!(pdf.contains("/Coords [ 0 0 0 1 ] /Domain [ 0 1 ]") && pdf.contains("/C0 [ 1 0 0 ] /C1 [ 0 0 1 ]"));
+}

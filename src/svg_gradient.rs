@@ -114,12 +114,6 @@ fn max(x: f64, y: f64) -> f64 {
     if x > y { x } else { y }
 }
 
-/// int(v) of Go on amd64 (CVTTSD2SQ): a float truncated, and a NaN or one out
-/// of range the least int64, as the count of pieces of Go takes it
-fn go_int(v: f64) -> i64 {
-    if v.is_nan() || v >= 9223372036854775808.0 || v < -9223372036854775808.0 { i64::MIN } else { v as i64 }
-}
-
 /// The gradients of the file, by their ids: each with the attributes and the
 /// stops it inherits by href from the gradients it names, up to ten of them,
 /// which may go round in a circle. A gradient without stops is none, and is
@@ -380,8 +374,9 @@ impl Gradient {
             vec![x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy]
         };
         let mut pieces = (t1 - t0) * (self.stops.len() + 1) as f64;
-        if t1 - t0 > MAX_GRADIENT_COPIES || pieces > MAX_SHADING_PIECES {
-            // Too many reflections or repeats to draw: padded instead
+        if t1 - t0 > MAX_GRADIENT_COPIES || pieces.is_nan() || pieces > MAX_SHADING_PIECES {
+            // Too many reflections or repeats to draw, or a count that is not
+            // a number: padded instead
             return self.fill_spread(SPREAD_PAD, state, operations, spent);
         }
         if !same {
@@ -393,7 +388,7 @@ impl Gradient {
         if *spent as f64 + pieces > MAX_IMAGE_PIECES {
             return None;
         }
-        *spent = spent.wrapping_add(go_int(pieces));
+        *spent += pieces as i64;
         fill.shading = self.shading_dictionary(spread, &coords, t0, t1, false).into();
         if !same {
             fill.mask = Some(self.shading_dictionary(spread, &coords, t0, t1, true).into());
