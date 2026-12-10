@@ -335,6 +335,33 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     }
 }
 
+// The examples written with the builder (../json-examples/*.ts, the website's):
+// each run as a user runs it, and its PDF the same as its JSON's
+{
+    const run = path.join(work, "builder-examples");
+    fs.mkdirSync(path.join(run, "node_modules/@pdfjet"), { recursive: true });
+    fs.symlinkSync(here, path.join(run, "node_modules/@pdfjet/core"));
+    fs.writeFileSync(path.join(run, "package.json"), '{ "type": "module" }\n');
+    for (const f of ["logo.svg", "sales-2026.csv"]) fs.copyFileSync(path.join(examples, f), path.join(run, f));
+    const logo = fs.readFileSync(path.join(examples, "logo.svg"));
+    const csv = fs.readFileSync(path.join(examples, "sales-2026.csv"));
+    const needs = { "invoice-1042": { images: { logo } }, report: { images: { logo } },
+        markdown: { images: { logo } }, attachments: { files: { "sales-2026.csv": csv } } };
+    for (const ts of fs.readdirSync(examples).filter((f) => f.endsWith(".ts"))) {
+        const name = ts.slice(0, -3);
+        fs.copyFileSync(path.join(examples, ts), path.join(run, ts));
+        try {
+            execFileSync("node", [ts], { cwd: run, stdio: ["ignore", "ignore", "pipe"] });
+            const json = fs.readFileSync(path.join(examples, `${name}.json`), "utf8");
+            same(fs.readFileSync(path.join(run, `${name}.pdf`))) === same(await pdf(json, needs[name]))
+                ? pass(`builder example ${name}: the same PDF as ${name}.json`)
+                : fail(`builder example ${name}`, "not the same PDF as its JSON");
+        } catch (e) {
+            fail(`builder example ${name}`, String(e.stderr ?? e.message).trim().split("\n")[0]);
+        }
+    }
+}
+
 fs.rmSync(work, { recursive: true });
 console.log(failed === 0 ? "All pass." : `${failed} failed.`);
 process.exit(failed === 0 ? 0 : 1);
