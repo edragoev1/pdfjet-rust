@@ -539,6 +539,31 @@ mod tests {
         assert!(streams.contains("/actualtext <feff00660069>"), "no span of fi");
     }
 
+    /// U+FB01 drawn after "fi" was drawn as the ligature's glyph is drawn in
+    /// a span of its own: the glyph copies as the letters it was first drawn
+    /// for, and every "fi" before is not copied as U+FB01 (review of 11
+    /// December 2026)
+    #[test]
+    fn ligatures_their_form_drawn_after_them() {
+        let mut pdf = Pdf::new(PdfOptions {
+            create_date: Some("2026-12-11T00:00:00Z".into()),
+            uuid: Some("0".repeat(32)),
+            ligatures: true,
+            ..PdfOptions::default()
+        });
+        pdf.set_title("Ligatures");
+        let id = pdf.add_font(bytes(PLEX)).unwrap();
+        let page = pdf.new_page(612.0, 792.0).unwrap();
+        for (text, y) in [("final figure", 100.0), ("\u{fb01}", 200.0)] {
+            let mut line = TextLine::new(id, 12.0, text);
+            line.set_location(50.0, y);
+            line.draw_on(&mut pdf.page(page));
+        }
+        let streams = inflated(&joined(pdf.complete().unwrap())).to_lowercase();
+        assert!(streams.contains("<00c2> <00660069>"), "the glyph of fi not copied as f, i");
+        assert!(streams.contains("/span <</actualtext <fefffb01>>> bdc"), "U+FB01 not drawn in a span of its own");
+    }
+
     /// The glyph of a ligature past the glyphs of the character map, where
     /// fonts often put them, is copied as its letters too: IBM Plex Sans of
     /// the letters of "office" alone, made by pyftsubset, its fi glyph 6 and

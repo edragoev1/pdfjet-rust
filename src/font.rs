@@ -677,15 +677,37 @@ impl Font {
         if gid <= 0 || self.gid(c) != gid {
             return;
         }
-        self.program.borrow_mut().record_first_char(gid, c);
+        let mut program = self.program.borrow_mut();
+        if program.ligature_texts.contains_key(&gid) {
+            return; // The glyph copies as the ligature's letters, see record_char_drawn_as_another
+        }
+        program.record_first_char(gid, c);
+    }
+
+    /// The ligature's text recorded for the glyph is another than the
+    /// character
+    fn ligature_text_is_another(program: &FontProgram, gid: i64, c: u32) -> Option<bool> {
+        program.ligature_texts.get(&gid).map(|text| text.chars().ne(char::from_u32(c)))
     }
 
     pub fn drawn_as_another(&self, c: u32) -> bool {
-        is_another(self.program.borrow().first_char(self.gid(c)), c)
+        let program = self.program.borrow();
+        let own = self.gid(c);
+        if let Some(another) = Self::ligature_text_is_another(&program, own, c) {
+            return another;
+        }
+        is_another(program.first_char(own), c)
     }
 
     pub fn record_char_drawn_as_another(&self, c: u32, gid: i64) -> bool {
         let own = self.gid(c);
+        // The glyph of a ligature drawn first for its letters, which the
+        // ToUnicode map gives it: U+FB01 drawn after "fi" was is drawn as
+        // itself, in a span, and not recorded, or every "fi" drawn copied as
+        // U+FB01 (review of 11 December 2026)
+        if let Some(another) = Self::ligature_text_is_another(&self.program.borrow(), own, c) {
+            return another;
+        }
         if gid > 0 && own == gid {
             return is_another(self.program.borrow_mut().record_first_char(gid, c), c);
         }
