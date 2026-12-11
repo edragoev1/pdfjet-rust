@@ -530,26 +530,32 @@ impl Font {
         if self.size <= 0.0 {
             return if width < 0.0 { 0 } else { text.len() };
         }
-        let mut w = f(f(width * self.units_per_em) / self.size);
+        // In no room nothing fits, not even a character not drawn
+        if width < 0.0 {
+            return 0;
+        }
+        // The characters fit while their width, measured as string_width
+        // measures it, in font units summed and then scaled, is no more than
+        // the width: so the text string_width measures fits whole in its
+        // width. The width scaled into font units instead was rounded below
+        // their sum at times, and the last character did not fit (the
+        // ligature fuzzing of 11 December 2026: one string in a hundred)
         let kerned = self.kerns();
         if let Some(glyphs) = self.ligated_runes(text) {
-            // In no room, nothing fits, as without ligatures
-            if w < 0.0 {
-                return 0;
-            }
+            let mut units = 0;
             for (i, g) in glyphs.iter().enumerate() {
-                let mut advance = self.glyph_advance(g.gid);
+                units += self.glyph_advance(g.gid);
                 if i > 0 && kerned {
-                    advance += self.glyph_kerning(glyphs[i - 1].gid, g.gid);
+                    units += self.glyph_kerning(glyphs[i - 1].gid, g.gid);
                 }
-                w = f(w - advance as f64);
-                if w < 0.0 {
+                if self.wider(units, width) {
                     return g.start;
                 }
             }
             return text.len();
         }
         let mut previous = -1;
+        let mut units = 0;
         let mut i = 0;
         while i < text.len() {
             let mut advance = self.advance_width_of(text[i]);
@@ -565,13 +571,20 @@ impl Font {
                     previous = gid;
                 }
             }
-            w = f(w - advance as f64);
-            if w < 0.0 {
+            units += advance;
+            if self.wider(units, width) {
                 break;
             }
             i += 1;
         }
         i
+    }
+
+    /// Whether so many font units are wider than the width at the font's
+    /// size, scaled as string_width scales them, so that the text
+    /// string_width measures fits in its width
+    fn wider(&self, units: i64, width: f64) -> bool {
+        f(f(units as f64 * self.size) / self.units_per_em) > width
     }
 
     /// The run of the text, what string_width sums of it

@@ -470,6 +470,26 @@ mod tests {
         assert_eq!(font.get_fit_chars(&office, offi), 4);
     }
 
+    /// The text string_width measures fits whole in its width, and not in
+    /// the width one float below it: get_fit_chars scaled the width into font
+    /// units, where it was rounded below their sum at times, and the last
+    /// character did not fit, one string in a hundred (the ligature fuzzing
+    /// of 11 December 2026). Each of these did not, as in the other ports
+    #[test]
+    fn the_text_fits_whole_in_the_width_string_width_measures() {
+        let mut serif = font(SERIF, true);
+        serif.size = 9.5;
+        let mut plex = font(PLEX, false);
+        plex.size = 9.5;
+        for (font, text) in [(&serif, "aj"), (&serif, "TAt"), (&plex, "Vi"), (&plex, "Tl")] {
+            let runes = runes_of(text);
+            let width = font.string_width(9.5, &runes);
+            assert_eq!(font.get_fit_chars(&runes, width), runes.len(), "{text}");
+            let less = (width as f32).next_down() as f64;
+            assert_eq!(font.get_fit_chars(&runes, less), runes.len() - 1, "{text}");
+        }
+    }
+
     /// Kerned with the letters around it as the font kerns its glyph
     #[test]
     fn ligatures_kerned() {
