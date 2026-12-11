@@ -1,11 +1,13 @@
-//! Instances of variable fonts (varfont.rs): the same bytes as Go's
-//! InstanceFont, whose instances match fontTools'; the metrics, names and
-//! tables of an instance; a PDF drawn with two; what is refused; and the
-//! instances a VariableFont keeps.
+//! Instances of variable fonts (varfont.rs, varcff2.rs): the same bytes as
+//! Go's InstanceFont, whose instances match fontTools'; the metrics, names
+//! and tables of an instance; a PDF drawn with two; what is refused; and the
+//! instances a VariableFont keeps. Of a variable .ttf, and of a variable
+//! .otf of CFF2 outlines.
 
 use pdfjet::flow::write_json;
 use pdfjet::pdf::{PdfOptions, joined};
 use pdfjet::varfont::{FontAxis, VariableFont, instance_font};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -239,4 +241,122 @@ fn the_axes() {
     assert!(VariableFont::new(b"not a font").is_err());
     let err = vf.instance(&[("opsz", 12.0)]).err().unwrap();
     assert!(err.contains("no axis opsz"), "{err}");
+}
+
+/// Source Sans 3 Italic, Adobe's variable .otf, of CFF2 outlines, of the axis
+/// wght 200 to 900, with avar, HVAR, MVAR and GPOS variations (SIL Open Font
+/// License 1.1)
+fn cff2_font() -> Vec<u8> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(root.join("testdata/fonts/SourceSans3VF/SourceSans3VF-Italic.otf")).unwrap()
+}
+
+fn cff2_instance(weight: f32) -> Vec<u8> {
+    instance_font(&cff2_font(), &[("wght", weight)]).unwrap()
+}
+
+#[test]
+fn the_bytes_of_go_of_a_variable_otf() {
+    // The SHA-256 of Go's instances, whose every outline has the operators
+    // of fontTools 4.69's at the same coordinates and points no more than
+    // 0.5 from its, and whose every advance width is its
+    for (weight, sha256) in [
+        (200.0, "2edbf06af5aeb46ae2ff465b8955be4d4c69175e4e0bea46599b1a16d7f29b40"),
+        (250.0, "9624e0a2c1fd90a300292ed89cddce1a4b6f5ee5dd0838e8307f68c3440bfdbb"),
+        (650.0, "a18aaef67f4fb45aaaebf136aaa9f06f1c38dcc7da46f1dacb0f53fcf1e185e7"),
+        (900.0, "82662e09073b6ebb337eb48d6777cf04bfc2f8af85a1f2501a7f6d6316491d27"),
+    ] {
+        let sum: String = Sha256::digest(cff2_instance(weight)).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(sum, sha256, "wght {weight}");
+    }
+}
+
+#[test]
+fn the_tables_of_an_instance_of_a_variable_otf() {
+    let font = cff2_instance(650.0);
+    for tag in [b"CFF ", b"head", b"hhea", b"hmtx", b"maxp", b"cmap", b"name", b"OS/2", b"post", b"GPOS"] {
+        assert!(table(&font, tag).is_some(), "no {}", String::from_utf8_lossy(tag));
+    }
+    for tag in [b"CFF2", b"fvar", b"avar", b"HVAR", b"MVAR", b"STAT", b"BASE"] {
+        assert!(table(&font, tag).is_none(), "{}", String::from_utf8_lossy(tag));
+    }
+    assert_eq!(&font[..4], b"OTTO", "the sfnt version of CFF outlines");
+    assert_eq!(post_script_name(&font), "SourceSans3Italic_650wght");
+    // A CID-keyed CFF, the PostScript name in its Name INDEX
+    let cff = table(&font, b"CFF ").unwrap();
+    assert_eq!(&cff[..4], &[1, 0, 4, 4]);
+    assert!(cff[..64].windows(25).any(|w| w == b"SourceSans3Italic_650wght"), "no name in the CFF table");
+    assert_eq!(u16_at(table(&font, b"head").unwrap(), 50), 0, "indexToLocFormat, of no loca table");
+    assert_eq!(u16_at(table(&font, b"OS/2").unwrap(), 4), 650, "usWeightClass");
+}
+
+#[test]
+fn two_instances_of_a_variable_otf_draw_text_in_a_pdf() {
+    let vf = VariableFont::new(&cff2_font()).unwrap();
+    assert_eq!(vf.axes(), [FontAxis { tag: "wght".into(), min: 200.0, default: 200.0, max: 900.0 }]);
+    let doc = r#"{"title": "Weights", "language": "en-US", "content": [
+        {"paragraph": "Hamburgefonstiv", "font": "light"},
+        {"paragraph": "Hamburgefonstiv", "font": "bold"}]}"#;
+    let mut user_fonts: HashMap<String, Arc<[u8]>> = HashMap::new();
+    let (light, bold) = (vf.instance(&[("wght", 300.0)]).unwrap(), vf.instance(&[("wght", 650.0)]).unwrap());
+    assert!(*light == *cff2_instance(300.0) && *bold == *cff2_instance(650.0), "a VariableFont's instances");
+    user_fonts.insert("light".into(), light.clone());
+    user_fonts.insert("bold".into(), bold.clone());
+    let fonts = |name: &str| -> Result<Arc<[u8]>, String> {
+        let family = name.split('-').next().unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        std::fs::read(root.join(format!("fonts/{family}/{name}.otf"))).map(Into::into).map_err(|e| e.to_string())
+    };
+    let none = HashMap::new();
+    let options = PdfOptions { compression: false, ..PdfOptions::default() };
+    let pdf = joined(write_json(doc.as_bytes(), &none, &none, &fonts, &user_fonts, options).unwrap());
+    let text = String::from_utf8_lossy(&pdf);
+    // 300 is the named instance Light, of the name the font gives it
+    for name in ["+SourceSans3VF-LightItalic", "+SourceSans3Italic_650wght", "/FontFile3"] {
+        assert!(text.contains(name), "no {name} in the PDF");
+    }
+    let widths = |font: &[u8]| table(font, b"hmtx").unwrap().chunks(4).map(|r| u16_at(r, 0) as u64).sum::<u64>();
+    assert!(widths(&light) < widths(&bold), "the light instance is not narrower than the bold one");
+}
+
+#[test]
+fn a_variable_otf_refused() {
+    let font = cff2_font();
+    let err = instance_font(&font, &[("wdth", 90.0)]).unwrap_err();
+    assert!(err.contains("no axis wdth: its axes are wght"), "{err}");
+    // The CFF2 table cut short: the tables are where they were, its length
+    // in the directory the bytes it still has
+    let cff2 = table(&font, b"CFF2").unwrap().len();
+    let err = instance_font(&font[..font.len() - cff2 / 2], &[]).unwrap_err();
+    assert!(err.contains("Invalid variable font"), "{err}");
+    // Loaded as an ordinary font, a variable .otf names the way it is loaded
+    let doc = r#"{"title": "A", "language": "en-US", "content": [{"paragraph": "A", "font": "vf"}]}"#;
+    let mut user_fonts: HashMap<String, Arc<[u8]>> = HashMap::new();
+    user_fonts.insert("vf".into(), font.into());
+    let fonts = |_: &str| -> Result<Arc<[u8]>, String> { Err("no font".into()) };
+    let none = HashMap::new();
+    let err = write_json(doc.as_bytes(), &none, &none, &fonts, &user_fonts, PdfOptions::default()).err().unwrap();
+    assert!(err.contains("a variable .otf, of CFF2 outlines, is loaded with VariableFont"), "{err}");
+}
+
+#[test]
+fn any_bytes_of_a_variable_otf_refused_or_made_never_a_panic() {
+    // Bytes of the CFF2 and HVAR tables changed here and there, as a fuzzer
+    // would: each an instance or an error. Go's 1,000 copies so changed
+    // make the same instances and the same errors
+    let font = cff2_font();
+    let tables = [table(&font, b"CFF2").unwrap(), table(&font, b"HVAR").unwrap()]
+        .map(|t| (t.as_ptr() as usize - font.as_ptr() as usize, t.len()));
+    let mut seed = 0x9e3779b97f4a7c15u64;
+    for i in 0..200 {
+        let mut bad = font.clone();
+        for _ in 0..1 + i % 8 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let (start, len) = tables[(seed >> 40) as usize % 2];
+            bad[start + (seed % len as u64) as usize] = (seed >> 32) as u8;
+        }
+        let _ = instance_font(&bad, &[("wght", 450.5)]);
+    }
 }

@@ -206,10 +206,11 @@ pub unsafe extern "C" fn doc_add_font(key: *const u8, key_len: usize, data: *con
     DOC_FONTS.with(|m| m.borrow_mut().insert(key, data));
 }
 
-/// An instance of a variable TrueType font at the values of its axes, given
-/// as JSON, {"wght": 350}: 0, and the static font in the result, or 1, and
-/// the words of its refusal. JavaScript keeps the instances it makes, in
-/// its own memory, which is let go, not in the module's, which never shrinks
+/// An instance of a variable font, a .ttf or a .otf of CFF2 outlines, at the
+/// values of its axes, given as JSON, {"wght": 350}: 0, and the static font
+/// in the result, or 1, and the words of its refusal. JavaScript keeps the
+/// instances it makes, in its own memory, which is let go, not in the
+/// module's, which never shrinks
 ///
 /// # Safety
 ///

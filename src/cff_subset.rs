@@ -57,7 +57,7 @@ fn read_index(cff: &[u8], at: usize) -> R<Index> {
     Ok(Index { end: objects[count], objects })
 }
 
-fn append_index(out: &mut Vec<u8>, objects: &[&[u8]]) {
+pub(crate) fn append_index(out: &mut Vec<u8>, objects: &[&[u8]]) {
     out.push((objects.len() >> 8) as u8);
     out.push(objects.len() as u8);
     if objects.is_empty() {
@@ -84,7 +84,7 @@ fn append_index(out: &mut Vec<u8>, objects: &[&[u8]]) {
 }
 
 /// The length of the INDEX of the objects, as append_index writes it
-fn index_length(objects: &[&[u8]]) -> usize {
+pub(crate) fn index_length(objects: &[&[u8]]) -> usize {
     if objects.is_empty() {
         return 2;
     }
@@ -197,7 +197,7 @@ fn entry_of(entries: &[Entry], op: u32) -> Option<&Option<Vec<i64>>> {
     entries.iter().find(|e| e.op == op).map(|e| &e.integers)
 }
 
-fn append_offset(out: &mut Vec<u8>, v: i64) {
+pub(crate) fn append_offset(out: &mut Vec<u8>, v: i64) {
     let v = v as u32;
     out.extend_from_slice(&[29, (v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8]);
 }
@@ -229,8 +229,8 @@ fn block(cff: &[u8], at: i64, length: i64) -> R<&[u8]> {
     Ok(&cff[at as usize..(at + length) as usize])
 }
 
-const IDENTITY_MATRIX: [u8; 8] = [140, 139, 139, 140, 139, 139, 12, 7];
-const THOUSANDTH_MATRIX: [u8; 12] = [30, 0x1c, 0x3f, 139, 139, 30, 0x1c, 0x3f, 139, 139, 12, 7];
+pub(crate) const IDENTITY_MATRIX: [u8; 8] = [140, 139, 139, 140, 139, 139, 12, 7];
+pub(crate) const THOUSANDTH_MATRIX: [u8; 12] = [30, 0x1c, 0x3f, 139, 139, 30, 0x1c, 0x3f, 139, 139, 12, 7];
 
 /// The CFF table of the glyphs used and glyph 0, or of every glyph for
 /// None, and the glyphs kept; Ok(None) for a font that cannot be subset

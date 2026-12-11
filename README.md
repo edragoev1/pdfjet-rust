@@ -37,7 +37,7 @@ with the one in the release notes: the module npm gave you is this source.
 | Folder | What it holds |
 | --- | --- |
 | `src` | The engine |
-| `tests`, `testdata` | Its tests |
+| `tests`, `testdata` | Its tests, and the fonts they use in `testdata/fonts`, each with its license: IBM Plex Sans Arabic, Hebrew and Variable, and Source Sans 3 Italic, a variable .otf |
 | `examples` | Small programs: a JSON document to a PDF, a PDF read, and others |
 | `fonts` | IBM Plex Sans, IBM Plex Serif and Cascadia Mono, with their licenses: Plex Sans and Cascadia Mono's regular and bold built into the module, the rest shipped in the npm package's `fonts` folder |
 | `json-examples` | Documents as JSON (an invoice, a receipt, a report, barcodes, a bar chart, Markdown), each with its PDF |

@@ -282,10 +282,10 @@ export interface FontFaces {
 }
 
 /**
- * A variable TrueType font (a .ttf with fvar and gvar tables) at the values of its axes, by their tags, such as
- * { wght: 350 }: PDFjet makes the instance, a static font, and keeps it for the next documents, up to 4 MB of
- * instances. They are kept by the bytes given: give the same object each time. An axis not given keeps its default,
- * and a value outside an axis's range is taken as its nearest end.
+ * A variable font, a .ttf with fvar and gvar tables or a .otf with fvar and CFF2 tables (such as Source Serif 4), at
+ * the values of its axes, by their tags, such as { wght: 350 }: PDFjet makes the instance, a static font, and keeps it
+ * for the next documents, up to 4 MB of instances. They are kept by the bytes given: give the same object each time.
+ * An axis not given keeps its default, and a value outside an axis's range is taken as its nearest end.
  */
 export interface VariableFace {
     variable: Bytes;

@@ -1,6 +1,7 @@
 //! A TrueType or OpenType font read, with the map of its characters to its
 //! glyphs: a .ttf has a glyf table, a .otf a CFF table, which is embedded as
-//! its own subset (cff_subset.rs); a CFF2 font is refused.
+//! its own subset (cff_subset.rs); a CFF2 font, a variable .otf, is refused
+//! here and made an instance of by varfont.rs.
 
 use std::collections::BTreeMap;
 use unicode_general_category::{GeneralCategory, get_general_category};
@@ -302,7 +303,7 @@ impl OpenTypeFont {
         }
         if !o.cff && o.glyf.is_none() {
             return Err(font_error(
-                "it has no outlines PDFjet can embed, a glyf or a CFF table (a variable CFF2 font is not supported)",
+                "it has no outlines PDFjet can embed, a glyf or a CFF table: a variable .otf, of CFF2 outlines, is loaded with VariableFont, or in JavaScript as { variable, axes }",
             ));
         }
         if !is_font_name(&o.font_name) {

@@ -533,7 +533,7 @@ pub fn bounds(operations: &[PathOp]) -> Option<(f64, f64, f64, f64)> {
 
 /// The least and the greatest value of a cubic Bézier of the four values, at
 /// its ends and where its derivative is zero
-fn cubic_reach(p0: f64, p1: f64, p2: f64, p3: f64) -> (f64, f64) {
+pub(crate) fn cubic_reach(p0: f64, p1: f64, p2: f64, p3: f64) -> (f64, f64) {
     let (mut lo, mut hi) = (min(p0, p3), max(p0, p3));
     let mut at = |t: f64| {
         let u = 1.0 - t;

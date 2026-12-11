@@ -196,6 +196,34 @@ const plexVariable = fs.readFileSync(path.join(testFonts, "IBMPlexSansVariable/I
         : fail("variable", `kept ${kept.toFixed(1)} ms, first ${first.toFixed(1)} ms`);
 }
 
+// 2d. A variable .otf, of CFF2 outlines, at the weights given: its
+// instances, static .otf files of CFF outlines, in the PDF; veraPDF
+const sansVariable = fs.readFileSync(path.join(testFonts, "SourceSans3VF/SourceSans3VF-Italic.otf"));
+{
+    const d = {
+        title: "Weights of a variable .otf", language: "en-US", styles: { body: { font: "sans" } },
+        content: [
+            { heading: "Weight 650, the bold face", level: 1 },
+            { paragraph: [{ text: "Weight 300, the named instance Light, and " }, { text: "650", bold: true }] },
+        ],
+    };
+    const fonts = {
+        sans: {
+            regular: { variable: sansVariable, axes: { wght: 300 } },
+            bold: { variable: sansVariable, axes: { wght: 650 } },
+        },
+    };
+    const file = path.join(work, "variable-otf.pdf");
+    fs.writeFileSync(file, await pdf(d, { fonts }));
+    verapdf("variable-otf", file);
+    const names = execFileSync("pdffonts", [file], { encoding: "utf8" });
+    for (const name of ["SourceSans3VF-LightItalic", "SourceSans3Italic_650wght"]) {
+        new RegExp(`\\+${name}\\s+CID Type 0C`).test(names)
+            ? pass(`variable-otf: the instance ${name} in the PDF, of CFF outlines`)
+            : fail("variable-otf", `no ${name} in\n${names}`);
+    }
+}
+
 // 3. Refused, each in its words
 async function refused(name, document, options, words) {
     try {
@@ -213,6 +241,8 @@ await refused("font-not-given", doc, {}, 'the font "myserif" is not one of');
 await refused("serif-not-built-in", serifDoc, {}, 'the font "Plex Serif" is not built into this module: give it in the fonts of the options, { "Plex Serif": { regular, bold, italic, boldItalic } }, from @pdfjet/core/fonts/IBMPlexSerif-*.otf');
 await refused("not-a-font", doc, { fonts: { myserif: new TextEncoder().encode("not a font at all") } }, "The font file is not one PDFjet can read");
 await refused("variable-axis-unknown", doc, { fonts: { myserif: { variable: plexVariable, axes: { wdht: 90 } } } }, "fonts.myserif: The font has no axis wdht: its axes are wght, wdth.");
+await refused("variable-otf-as-bytes", doc, { fonts: { myserif: sansVariable } },
+    "a variable .otf, of CFF2 outlines, is loaded with VariableFont, or in JavaScript as { variable, axes }");
 await refused("variable-not-variable", doc, { fonts: { myserif: { variable: serif.regular, axes: { wght: 350 } } } }, "fonts.myserif: The font is not a variable TrueType font");
 // 2d. A file attached, through the files of the options: read back whole
 {

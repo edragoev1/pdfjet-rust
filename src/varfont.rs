@@ -1,8 +1,10 @@
-//! Instances of variable fonts: a static TrueType font made from a variable
-//! TrueType font, a .ttf with an fvar and a gvar table, at the axis values
-//! given by their tags, such as [("wght", 350.0)] for a weight between Light
-//! and Regular. The port of Go's varfont.go and variablefont.go: the same
-//! bytes, for the same font and values.
+//! Instances of variable fonts: a static font made from a variable font at
+//! the axis values given by their tags, such as [("wght", 350.0)] for a
+//! weight between Light and Regular: a static .ttf from a variable TrueType
+//! font, a .ttf with an fvar and a gvar table, and a static .otf from a
+//! variable font of CFF2 outlines, a variable .otf, such as Source Serif 4
+//! (varcff2.rs). The port of Go's varfont.go, varcff2.go and
+//! variablefont.go: the same bytes, for the same font and values.
 //!
 //! An axis not given keeps its default value, and a value outside an axis's
 //! range is taken as the nearest end of it, as in CSS. The outlines, the
@@ -10,8 +12,7 @@
 //! the MVAR table are those of the instance; the PostScript name names it,
 //! as IBMPlexSansRoman_350wght, so that two instances of one font are two
 //! fonts in the PDF. Hinting is left out, as viewers draw a PDF's text at
-//! any size. A variable font with CFF2 outlines, a variable .otf, is
-//! refused, as is an avar table of version 2.
+//! any size. An avar table of version 2 is refused.
 //!
 //! Each offset read is checked: a font cut short or made up is refused with
 //! the words "Invalid variable font", never a panic. Offsets are reckoned in
@@ -21,6 +22,9 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+
+#[path = "varcff2.rs"]
+mod varcff2;
 
 type R<T> = Result<T, String>;
 
@@ -156,12 +160,14 @@ struct Component {
 }
 
 /// What the instances of a font share: its tables, and the contours of its
-/// glyphs and their flags, which no instance changes
+/// glyphs and their flags, which no instance changes; or the CFF2 table of a
+/// variable .otf, read
 struct Shape {
     tables: HashMap<[u8; 4], (usize, usize)>,
     glyphs: Vec<Glyph>,
     end_pts: Vec<u16>,
     on_curve: Vec<bool>,
+    cff2: Option<varcff2::Cff2Font>,
 }
 
 /// What each instance moves: a copy of the font's points, components and
@@ -191,11 +197,18 @@ impl Shape {
 /// The font read: its tables, axes checked, and glyphs
 fn parse_variable_font(file: &[u8]) -> R<(Shape, Points)> {
     let tables = read_tables(file)?;
-    let mut shape = Shape { tables, glyphs: Vec::new(), end_pts: Vec::new(), on_curve: Vec::new() };
+    let mut shape = Shape { tables, glyphs: Vec::new(), end_pts: Vec::new(), on_curve: Vec::new(), cff2: None };
     if shape.tables.contains_key(b"CFF2") {
-        return Err("PDFjet makes instances of TrueType variable fonts, .ttf files: this font has CFF2 outlines. \
-            Most variable fonts come as a .ttf too."
-            .into());
+        if !shape.tables.contains_key(b"fvar") {
+            return Err("The font is not a variable font: it has no fvar table.".into());
+        }
+        for tag in [b"head", b"hhea", b"hmtx", b"maxp"] {
+            shape.needed(file, tag)?;
+        }
+        read_axes(file, &shape, &[])?; // Checks the axes
+        let (points, cff2) = varcff2::read_cff2_metrics(file, &shape)?;
+        shape.cff2 = Some(cff2);
+        return Ok((shape, points));
     }
     if !shape.tables.contains_key(b"fvar") || !shape.tables.contains_key(b"gvar") {
         return Err("The font is not a variable TrueType font: it has no fvar or no gvar table.".into());
@@ -532,6 +545,9 @@ impl<'a> Instancer<'a> {
     }
 
     fn instance(mut self) -> R<Vec<u8>> {
+        if let Some(cff2) = &self.shape.cff2 {
+            return self.cff2_instance(cff2);
+        }
         self.move_glyphs()?;
         let mut tables: BTreeMap<[u8; 4], Cow<[u8]>> = BTreeMap::new();
         for (tag, &(start, end)) in &self.shape.tables {
@@ -787,8 +803,8 @@ impl<'a> Instancer<'a> {
             return bad("a head table too short");
         }
         let mut b: Option<[i64; 4]> = None;
-        for (gid, glyph) in self.shape.glyphs.iter().enumerate() {
-            if glyph.contours == 0 {
+        for gid in 0..self.p.advance.len() {
+            if !self.has_outline(gid) {
                 continue;
             }
             let g = self.bounds[gid];
@@ -810,27 +826,36 @@ impl<'a> Instancer<'a> {
         if hhea.len() < 36 {
             return bad("an hhea table too short");
         }
-        let (mut advance_max, mut min_lsb, mut min_rsb, mut max_extent) = (0, i64::MAX, i64::MAX, i64::MIN);
-        for (gid, glyph) in self.shape.glyphs.iter().enumerate() {
+        // As in Go, of ints that wrap, from the bounds of 32 bits: those of a
+        // malformed CFF2 font's outlines may lie far past them
+        let (mut advance_max, mut min_lsb, mut min_rsb, mut max_extent) =
+            (0, i32::MAX as i64, i32::MAX as i64, i32::MIN as i64);
+        for gid in 0..self.p.advance.len() {
             let (advance, lsb) = (self.p.advance[gid], self.p.lsb[gid]);
             advance_max = advance_max.max(advance);
-            if glyph.contours == 0 {
+            if !self.has_outline(gid) {
                 continue;
             }
-            let width = self.bounds[gid][2] - self.bounds[gid][0];
+            let width = self.bounds[gid][2].wrapping_sub(self.bounds[gid][0]);
             min_lsb = min_lsb.min(lsb);
-            min_rsb = min_rsb.min(advance - lsb - width);
-            max_extent = max_extent.max(lsb + width);
+            min_rsb = min_rsb.min(advance.wrapping_sub(lsb).wrapping_sub(width));
+            max_extent = max_extent.max(lsb.wrapping_add(width));
         }
-        if min_lsb == i64::MAX {
+        if min_lsb == i32::MAX as i64 {
             (min_lsb, min_rsb, max_extent) = (0, 0, 0);
         }
         set_u16(&mut hhea, 10, advance_max.min(0xFFFF));
         set_u16(&mut hhea, 12, clamp_i16(min_lsb));
         set_u16(&mut hhea, 14, clamp_i16(min_rsb));
         set_u16(&mut hhea, 16, clamp_i16(max_extent));
-        set_u16(&mut hhea, 34, self.shape.glyphs.len() as i64);
+        set_u16(&mut hhea, 34, self.p.advance.len() as i64);
         Ok(hhea)
+    }
+
+    /// Whether the glyph has an outline, whose bounds count in the font's:
+    /// a glyph of contours or components, or of CFF2 a glyph drawn
+    fn has_outline(&self, gid: usize) -> bool {
+        if self.shape.cff2.is_some() { self.outlined[gid] } else { self.shape.glyphs[gid].contours != 0 }
     }
 
     fn write_maxp(&self) -> Vec<u8> {
@@ -1815,7 +1840,8 @@ fn write_sfnt(tables: &BTreeMap<[u8; 4], Cow<[u8]>>) -> Vec<u8> {
     let search_range = 16 << entry_selector;
     let size = 12 + 16 * n + tables.values().map(|t| (t.len() + 3) & !3).sum::<usize>();
     let mut font = Vec::with_capacity(size);
-    put_u32(&mut font, 0x00010000);
+    // 'OTTO' for CFF outlines, as the OpenType specification has it
+    put_u32(&mut font, if tables.contains_key(b"CFF ") { 0x4F54544F } else { 0x00010000 });
     put_u16(&mut font, n as i64);
     put_u16(&mut font, search_range as i64);
     put_u16(&mut font, entry_selector as i64);
@@ -1860,9 +1886,10 @@ fn sfnt_checksum(b: &[u8]) -> u32 {
     sum.wrapping_add(u32::from_be_bytes(last))
 }
 
-/// A static TrueType font made from the variable TrueType font at the axis
-/// values given by their tags, as `[("wght", 350.0)]`: an ordinary .ttf, to
-/// embed as any other. Making an instance takes a millisecond or two; a
+/// A static font made from the variable font at the axis values given by
+/// their tags, as `[("wght", 350.0)]`: an ordinary .ttf of a variable .ttf,
+/// an ordinary .otf of a variable .otf of CFF2 outlines, to embed as any
+/// other. Making an instance takes a millisecond or two; a
 /// program that uses one many times keeps it, or uses a [`VariableFont`].
 pub fn instance_font(font_file: &[u8], axes: &[(&str, f32)]) -> Result<Vec<u8>, String> {
     let (shape, points) = parse_variable_font(font_file)?;
@@ -1883,9 +1910,9 @@ pub struct FontAxis {
     pub max: f32,
 }
 
-/// A variable TrueType font read once, its instances made the first time
-/// each is asked for and kept, up to 4 MB of them; the one used least
-/// recently goes first, and one larger than 4 MB alone is made and not
+/// A variable font read once, a .ttf or a .otf of CFF2 outlines, its
+/// instances made the first time each is asked for and kept, up to 4 MB of
+/// them; the one used least recently goes first, and one larger than 4 MB alone is made and not
 /// kept. An instance is kept by the values of the axes, in their ranges,
 /// so that one kept is the same, byte for byte, as instance_font makes.
 pub struct VariableFont {
