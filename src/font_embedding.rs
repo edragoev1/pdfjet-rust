@@ -271,13 +271,16 @@ fn to_unicode_cmap(font: &Font, kept: Option<&[bool]>) -> String {
     let program = font.program.borrow();
     // Of each glyph, its character, and the text of a ligature's glyph
     let mut entries: Vec<(i64, usize, Option<&str>)> = Vec::new();
-    for gid in 1..font.unicode_of.len() {
+    // The glyphs of characters, and those of ligatures, which a font often
+    // puts after all of them
+    let glyphs = program.ligature_texts.keys().fold(font.unicode_of.len(), |n, &gid| n.max(gid as usize + 1));
+    for gid in 1..glyphs {
         if let Some(k) = kept
             && (gid >= k.len() || !k[gid])
         {
             continue;
         }
-        let mut c = font.unicode_of[gid];
+        let mut c = font.unicode_of.get(gid).copied().unwrap_or(-1);
         let drawn = program.first_char(gid as i64);
         if drawn >= 0 {
             c = drawn;

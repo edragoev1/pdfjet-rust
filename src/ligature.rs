@@ -186,10 +186,10 @@ impl Ligatures {
     }
 
     /// A LigatureSubst subtable, format 1, read into the lookup's
-    /// ligatures: of each glyph of its coverage table, its ligature set. A
-    /// first glyph that an earlier subtable of the lookup covers keeps that
-    /// subtable's ligatures, as a lookup applies the first subtable that
-    /// covers the glyph
+    /// ligatures: of each glyph of its coverage table, its ligature set,
+    /// after those of the earlier subtables of the lookup that cover the
+    /// glyph, as a lookup tries its subtables in their order until one
+    /// applies: fi in one and ffi in the next, both are drawn
     fn read_ligature_subst(&mut self, g: &mut Table, sub: i64, lookup: &mut LigatureLookup) {
         let is_glyph = |g: &Table, gid: i64| g.num_glyphs <= 0 || gid < g.num_glyphs;
         let firsts = g.coverage_glyphs(sub + g.u16(sub + 2));
@@ -199,7 +199,7 @@ impl Ligatures {
             if i >= set_count || g.work <= 0 {
                 return;
             }
-            if lookup.contains_key(&first) || !is_glyph(g, first) {
+            if !is_glyph(g, first) {
                 continue;
             }
             let set = sub + g.u16(sub + 6 + 2 * i);
@@ -221,7 +221,7 @@ impl Ligatures {
                 list.push(Ligature { glyph, components });
             }
             if !list.is_empty() && Self::mark(g, &mut self.firsts, first) {
-                lookup.insert(first, list);
+                lookup.entry(first).or_default().extend(list);
             }
         }
     }
@@ -510,6 +510,65 @@ mod tests {
         // U+FB01 was drawn first with the glyph of fi, which is copied as
         // it: the fi of fifty is in a span of its own text
         assert!(streams.contains("/actualtext <feff00660069>"), "no span of fi");
+    }
+
+    /// The glyph of a ligature past the glyphs of the character map, where
+    /// fonts often put them, is copied as its letters too: IBM Plex Sans of
+    /// the letters of "office" alone, made by pyftsubset, its fi glyph 6 and
+    /// its character map to glyph 5
+    #[test]
+    fn ligatures_past_the_character_map() {
+        let mut pdf = Pdf::new(PdfOptions {
+            create_date: Some("2026-12-11T00:00:00Z".into()),
+            uuid: Some("0".repeat(32)),
+            ligatures: true,
+            ..PdfOptions::default()
+        });
+        pdf.set_title("Ligatures");
+        let id = pdf.add_font(bytes("testdata/fonts/IBMPlexSans-office/IBMPlexSans-office.otf")).unwrap();
+        assert_eq!(pdf.fonts[id].unicode_of.len(), 6);
+        let page = pdf.new_page(612.0, 792.0).unwrap();
+        let mut line = TextLine::new(id, 12.0, "office");
+        line.set_location(50.0, 50.0);
+        line.draw_on(&mut pdf.page(page));
+        let streams = inflated(&joined(pdf.complete().unwrap())).to_lowercase();
+        assert!(streams.contains("<0006> <00660069>"), "the fi past the character map not in the map");
+    }
+
+    /// A GSUB table of one liga lookup of LigatureSubst subtables, each of a
+    /// ligature: its first glyph, the ligature's glyph and the components
+    /// after the first
+    fn gsub_of(subtables: &[&[u16]]) -> Vec<u8> {
+        let mut b: Vec<u8> = Vec::new();
+        let u16s = |b: &mut Vec<u8>, values: &[u16]| values.iter().for_each(|v| b.extend(v.to_be_bytes()));
+        u16s(&mut b, &[1, 0, 10, 30, 44]); // Version, ScriptList, FeatureList, LookupList
+        u16s(&mut b, &[1]);
+        b.extend(b"DFLT"); // ScriptList at 10
+        u16s(&mut b, &[8, 4, 0, 0, 0xFFFF, 1, 0]); // Its Script, at 18, its LangSys at 22: feature 0
+        u16s(&mut b, &[1]);
+        b.extend(b"liga"); // FeatureList at 30
+        u16s(&mut b, &[8, 0, 1, 0, 1, 4, 4, 0, subtables.len() as u16]); // Feature: lookup 0; Lookup at 48, type 4
+        let mut at = 6 + 2 * subtables.len();
+        for s in subtables {
+            u16s(&mut b, &[at as u16]);
+            at += 22 + 2 * (s.len() - 2);
+        }
+        for s in subtables {
+            u16s(&mut b, &[1, 8, 1, 14, 1, 1, s[0], 1, 4, s[1], s.len() as u16 - 1]);
+            u16s(&mut b, &s[2..]);
+        }
+        b
+    }
+
+    /// A lookup tries its subtables in their order until one applies: fi in
+    /// the first and ffi in the second, both are read, fi first
+    #[test]
+    fn ligatures_of_two_subtables() {
+        let gsub = gsub_of(&[&[1, 10, 2], &[1, 11, 1, 2]]); // f=1, i=2: fi=10, ffi=11
+        let l = Ligatures::read(&gsub, 0, gsub.len() as i64, 20);
+        assert_eq!(l.lookups.len(), 1);
+        let of_f: Vec<(i64, Vec<i64>)> = l.lookups[0][&1].iter().map(|g| (g.glyph, g.components.clone())).collect();
+        assert_eq!(of_f, [(10, vec![2]), (11, vec![1, 2])]);
     }
 
     /// The document's "ligatures": every font drawn with them, "office" in
