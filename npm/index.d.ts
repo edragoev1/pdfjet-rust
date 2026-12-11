@@ -253,7 +253,7 @@ export interface Document {
     language: Language;
     /**
      * The standard ligatures of the fonts, fi, fl, ffi and the others a font's designer drew, each drawn as one glyph
-     * and copied and searched as its letters; Latin, Greek and Cyrillic text. Off unless true.
+     * and copied and searched as its letters; Latin, Greek, Cyrillic and Armenian text. Off unless true.
      */
     ligatures?: boolean;
     page?: Page;

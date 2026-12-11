@@ -25,7 +25,7 @@
     "ligatures": {
       "type": "boolean",
       "default": false,
-      "description": "The standard ligatures of every font drawn, fi, fl, ffi and the others its designer drew; copied and searched as their letters. Latin, Greek and Cyrillic text."
+      "description": "The standard ligatures of every font drawn, fi, fl, ffi and the others its designer drew; copied and searched as their letters. Latin, Greek, Cyrillic and Armenian text."
     },
     "page": {
       "$ref": "#/$defs/page"

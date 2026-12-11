@@ -414,9 +414,9 @@ impl Font {
     /// text as it draws it: string_width and the wrapping and alignment of
     /// text lines, text blocks and tables count the ligatures' advances.
     /// Text copied or searched in the PDF is its letters, as a ligature's
-    /// glyph maps to them. Latin, Greek and Cyrillic text is drawn with
-    /// ligatures; the text of other scripts, and of marks the font places,
-    /// is drawn as it was.
+    /// glyph maps to them. Latin, Greek, Cyrillic and Armenian text is drawn
+    /// with ligatures; the text of other scripts, and of marks the font
+    /// places, is drawn as it was.
     pub fn set_ligatures(&mut self, ligatures: bool) {
         // The ligatures are read now, so that measuring text does not change the font
         if ligatures && let Some(g) = &self.gsub {
