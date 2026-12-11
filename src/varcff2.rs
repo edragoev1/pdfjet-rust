@@ -47,6 +47,13 @@ const MAX_DEPTH: i32 = 10;
 /// calling many, would run billions
 const MAX_OPS: i64 = 1 << 16;
 
+/// How much work the charstrings of a CFF2 table may do in all, an operator
+/// run or a point made each costing 1, for each byte of the table, and for
+/// each of 65,536 more: the fonts tried, Source Sans 3 the most, do 1.23 for
+/// each byte. The limit of a glyph alone would let an invalid font of 65,535
+/// glyphs, each calling one long subroutine, make billions of points
+const WORK_PER_BYTE: i64 = 16;
+
 /// The integer of a float as Go makes it on amd64: toward zero, and the
 /// least i64 for NaN and for a float outside the range of i64
 fn go_int(v: f64) -> i64 {
@@ -476,13 +483,16 @@ struct Runner<'a> {
     store: Option<ItemVarStore<'a>>,
     fd: usize,
     stack: Vec<f64>,
-    /// Those of the regions of the current vsindex
-    scalars: Option<Vec<f64>>,
+    /// The scalars of the regions of each vsindex, worked out once
+    scalars_of: Vec<Option<Vec<f64>>>,
     vsindex: i64,
     ops: i64,
+    /// The work left in the whole font: each operator and each point costs 1
+    work: i64,
     stems: i64,
     x: f64,
     y: f64,
+    /// The outline of the glyph run, its buffers used again for the next
     glyph: Cff2Glyph,
 }
 
@@ -517,16 +527,17 @@ fn subr_bias(count: usize) -> i64 {
 }
 
 impl<'a> Runner<'a> {
-    fn new(font: &'a Cff2Font, t: Sfnt<'a>, store: Option<ItemVarStore<'a>>) -> Self {
+    fn new(font: &'a Cff2Font, t: Sfnt<'a>, store: Option<ItemVarStore<'a>>, work: i64) -> Self {
         Runner {
             font,
             t,
             store,
             fd: 0,
             stack: Vec::with_capacity(MAX_STACK),
-            scalars: None,
+            scalars_of: Vec::new(),
             vsindex: 0,
             ops: 0,
+            work,
             stems: 0,
             x: 0.0,
             y: 0.0,
@@ -534,28 +545,46 @@ impl<'a> Runner<'a> {
         }
     }
 
-    /// The outline of the glyph, its charstring run
-    fn outline(&mut self, gid: usize) -> R<Cff2Glyph> {
-        self.glyph = Cff2Glyph::default();
+    /// The outline of the glyph, its charstring run, in self.glyph until the
+    /// next outline
+    fn outline(&mut self, gid: usize) -> R<()> {
+        self.glyph.ops.clear();
+        self.glyph.points.clear();
         self.fd = self.font.fd_of[gid];
         self.stack.clear();
-        (self.vsindex, self.scalars) = (self.font.fds[self.fd].vsindex, None);
+        self.vsindex = self.font.fds[self.fd].vsindex;
         (self.ops, self.stems) = (0, 0);
         (self.x, self.y) = (0.0, 0.0);
         let (start, end) = self.font.char_strings[gid];
-        self.run(self.t.slice(start, end)?, 0)?;
-        Ok(std::mem::take(&mut self.glyph))
+        self.run(self.t.slice(start, end)?, 0)
     }
 
-    /// The scalars of the regions of the current vsindex
+    /// The scalars of the regions of the current vsindex, worked out the
+    /// first time it blends
     fn scalars(&mut self) -> R<&[f64]> {
-        if self.scalars.is_none() {
+        let v = self.vsindex;
+        let known = v >= 0 && (v as usize) < self.scalars_of.len() && self.scalars_of[v as usize].is_some();
+        if !known {
             let Some(store) = &self.store else {
                 return bad("a blend in a CFF2 table of no item variation store");
             };
-            self.scalars = Some(store.region_scalars(self.vsindex)?);
+            let scalars = store.region_scalars(v)?;
+            // region_scalars refuses a vsindex outside the store's data
+            if self.scalars_of.len() <= v as usize {
+                self.scalars_of.resize(v as usize + 1, None);
+            }
+            self.scalars_of[v as usize] = Some(scalars);
         }
-        Ok(self.scalars.as_deref().unwrap_or_default())
+        Ok(self.scalars_of[v as usize].as_deref().unwrap_or_default())
+    }
+
+    /// A unit of the work left in the font spent
+    fn spend(&mut self) -> R<()> {
+        self.work -= 1;
+        if self.work < 0 {
+            return bad("a CFF2 table of more work than its size can hold");
+        }
+        Ok(())
     }
 
     /// Runs a charstring, or a subroutine at the depth
@@ -602,6 +631,7 @@ impl<'a> Runner<'a> {
                 at += 1;
             }
             self.ops += 1;
+            self.spend()?;
             if self.ops > MAX_OPS {
                 return bad("a charstring that runs too long");
             }
@@ -619,7 +649,7 @@ impl<'a> Runner<'a> {
                 }
                 15 => {
                     // vsindex
-                    (self.vsindex, self.scalars) = (self.pop1()?, None);
+                    self.vsindex = self.pop1()?;
                 }
                 16 => self.blend()?,
                 19 | 20 => {
@@ -665,7 +695,7 @@ impl<'a> Runner<'a> {
         }
         let (n, k) = (n as usize, k as usize);
         let base = self.stack.len() - n * (k + 1);
-        let scalars = self.scalars.as_deref().unwrap_or_default();
+        let scalars = self.scalars_of[self.vsindex as usize].as_deref().unwrap_or_default();
         let (values, deltas) = self.stack[base..].split_at_mut(n);
         for (i, value) in values.iter_mut().enumerate() {
             let mut v = *value;
@@ -714,7 +744,7 @@ impl<'a> Runner<'a> {
             return bad("a glyph of too many points");
         }
         g.points.extend([go_round(x), go_round(y)]);
-        Ok(())
+        self.spend()
     }
 
     /// Runs an operator of the path, with its operands
@@ -903,12 +933,11 @@ fn append_int(b: &mut Vec<u8>, v: i64) {
 }
 
 impl Cff2Glyph {
-    /// The Type 2 charstring of the outline and the advance width: the
-    /// width, then each contour's moveto and its lines and curves, at most
-    /// 48 operands to an operator, and endchar
-    fn char_string(&self, advance: i64) -> Vec<u8> {
-        let mut cs = Vec::with_capacity(8 + 3 * self.points.len());
-        append_int(&mut cs, advance);
+    /// The Type 2 charstring of the outline and the advance width appended:
+    /// the width, then each contour's moveto and its lines and curves, at
+    /// most 48 operands to an operator, and endchar
+    fn append_char_string(&self, cs: &mut Vec<u8>, advance: i64) {
+        append_int(cs, advance);
         let p = &self.points;
         let (mut x, mut y, mut at, mut args) = (0i64, 0i64, 0, 0);
         let mut pending = 0u8; // The operator of the operands written, not yet written itself
@@ -923,8 +952,8 @@ impl Cff2Glyph {
                 args = 0;
             }
             for _ in 0..count / 2 {
-                append_int(&mut cs, p[at].wrapping_sub(x));
-                append_int(&mut cs, p[at + 1].wrapping_sub(y));
+                append_int(cs, p[at].wrapping_sub(x));
+                append_int(cs, p[at + 1].wrapping_sub(y));
                 (x, y) = (p[at], p[at + 1]);
                 at += 2;
             }
@@ -935,14 +964,50 @@ impl Cff2Glyph {
             cs.push(pending);
         }
         cs.push(14);
-        cs
     }
 }
 
-/// The CFF table of the instance, a CIDFont of the name, of the charstrings,
+/// The size of the INDEX of the objects written one after another in the
+/// buffer, each ending where ends has it, as append_index writes it
+fn index_size_of(buffer: &[u8], ends: &[usize]) -> usize {
+    if ends.is_empty() {
+        return 2;
+    }
+    let size = 1 + buffer.len();
+    3 + (ends.len() + 1) * off_size_of(size) + size - 1
+}
+
+/// The bytes of the offsets of an INDEX of the size, its data and 1
+fn off_size_of(size: usize) -> usize {
+    let mut off_size = 1;
+    while size as u64 >= 1u64 << (8 * off_size) {
+        off_size += 1;
+    }
+    off_size
+}
+
+/// The INDEX of the objects written one after another in the buffer, each
+/// ending where ends has it, appended as append_index appends it
+fn append_index_of(out: &mut Vec<u8>, buffer: &[u8], ends: &[usize]) {
+    out.extend([(ends.len() >> 8) as u8, ends.len() as u8]);
+    if ends.is_empty() {
+        return;
+    }
+    let off_size = off_size_of(1 + buffer.len());
+    out.push(off_size as u8);
+    for offset in std::iter::once(0).chain(ends.iter().copied()) {
+        for j in (0..off_size).rev() {
+            out.push(((offset + 1) >> (8 * j)) as u8);
+        }
+    }
+    out.extend_from_slice(buffer);
+}
+
+/// The CFF table of the instance, a CIDFont of the name, of the charstrings
+/// written one after another in the buffer, each ending where ends has it,
 /// and of the bounds of all its glyphs
-fn write_cff(name: &str, char_strings: &[Vec<u8>], bbox: [i64; 4], font_matrix: Option<&[f64]>) -> Vec<u8> {
-    let num_glyphs = char_strings.len();
+fn write_cff(name: &str, buffer: &[u8], ends: &[usize], bbox: [i64; 4], font_matrix: Option<&[f64]>) -> Vec<u8> {
+    let num_glyphs = ends.len();
     // The strings of the ROS, Adobe and Identity, are the first two SIDs
     // past the standard strings
     let strings: [&[u8]; 2] = [b"Adobe", b"Identity"];
@@ -1011,8 +1076,7 @@ fn write_cff(name: &str, char_strings: &[Vec<u8>], bbox: [i64; 4], font_matrix: 
     let charset_at = header.len() + names.len() + top_size + string_index.len() + global_subrs.len();
     let fd_select_at = charset_at + charset.len();
     let char_strings_at = fd_select_at + fd_select.len();
-    let objects: Vec<&[u8]> = char_strings.iter().map(Vec::as_slice).collect();
-    let fd_array_at = char_strings_at + index_length(&objects);
+    let fd_array_at = char_strings_at + index_size_of(buffer, ends);
     let private_at = fd_array_at + index_length(&[fd_dict(0).as_slice()]);
     let mut cff = Vec::with_capacity(private_at + private.len());
     cff.extend_from_slice(&header);
@@ -1023,7 +1087,7 @@ fn write_cff(name: &str, char_strings: &[Vec<u8>], bbox: [i64; 4], font_matrix: 
     cff.extend_from_slice(&global_subrs);
     cff.extend_from_slice(&charset);
     cff.extend_from_slice(&fd_select);
-    append_index(&mut cff, &objects);
+    append_index_of(&mut cff, buffer, ends);
     append_index(&mut cff, &[fd_dict(private_at as i64).as_slice()]);
     cff.extend_from_slice(&private);
     cff
@@ -1147,17 +1211,24 @@ impl<'a> Instancer<'a> {
         let t = self.shape.needed(self.file, b"CFF2")?;
         self.apply_hvar()?;
         let store = if font.vstore >= 0 { Some(ItemVarStore::new(t, font.vstore + 2, &self.coords)?) } else { None };
-        let mut runner = Runner::new(font, t, store);
+        // 16 units of work for each byte of the table and for each of 65,536
+        // more, in an i64: a usize of 32 bits would not hold it
+        let work = WORK_PER_BYTE * t.len() + (WORK_PER_BYTE << 16);
+        let mut runner = Runner::new(font, t, store, work);
         let num_glyphs = font.char_strings.len();
         self.outlined = vec![false; num_glyphs];
         self.bounds = vec![[0; 4]; num_glyphs];
-        let mut char_strings = Vec::with_capacity(num_glyphs);
+        // The charstrings written one after another in one buffer, each
+        // ending where ends has it
+        let mut buffer = Vec::with_capacity(t.0.len());
+        let mut ends = Vec::with_capacity(num_glyphs);
         let mut bbox: Option<[i64; 4]> = None;
         for gid in 0..num_glyphs {
-            let glyph = runner.outline(gid)?;
+            runner.outline(gid)?;
+            let glyph = &runner.glyph;
             self.p.lsb[gid] = 0;
             if !glyph.ops.is_empty() {
-                let b = bounds(&glyph);
+                let b = bounds(glyph);
                 let g = [go_int(b[0].floor()), go_int(b[1].floor()), go_int(b[2].ceil()), go_int(b[3].ceil())];
                 self.outlined[gid] = true;
                 self.bounds[gid] = g;
@@ -1167,7 +1238,8 @@ impl<'a> Instancer<'a> {
                     Some(b) => [b[0].min(g[0]), b[1].min(g[1]), b[2].max(g[2]), b[3].max(g[3])],
                 });
             }
-            char_strings.push(glyph.char_string(self.p.advance[gid]));
+            glyph.append_char_string(&mut buffer, self.p.advance[gid]);
+            ends.push(buffer.len());
         }
         let mut tables: BTreeMap<[u8; 4], Cow<[u8]>> = BTreeMap::new();
         for (tag, &(start, end)) in &self.shape.tables {
@@ -1180,7 +1252,7 @@ impl<'a> Instancer<'a> {
             ps_name = self.post_script_name(name)?;
             tables.insert(*b"name", self.write_name(name)?.into());
         }
-        let cff = write_cff(&ps_name, &char_strings, bbox.unwrap_or_default(), font.font_matrix.as_deref());
+        let cff = write_cff(&ps_name, &buffer, &ends, bbox.unwrap_or_default(), font.font_matrix.as_deref());
         tables.insert(*b"CFF ", cff.into());
         tables.insert(*b"hmtx", self.write_hmtx().into());
         let mut head = self.write_head()?;
@@ -1199,18 +1271,41 @@ impl<'a> Instancer<'a> {
 mod tests {
     use super::*;
 
-    /// The outline of a charstring run as the glyph of a CFF2 table of no
-    /// subroutines, with no blends
-    fn outline_of(cs: &[u8]) -> R<Cff2Glyph> {
-        let font = Cff2Font {
+    /// The work a runner of the tests has, as Go's tests give it
+    const WORK: i64 = 1 << 20;
+
+    /// The font of one glyph of the charstring, of no subroutines and no
+    /// blends
+    fn font_of(cs: &[u8]) -> Cff2Font {
+        Cff2Font {
             char_strings: vec![(0, cs.len() as i64)],
             global_subrs: Vec::new(),
             fds: vec![Cff2Fd::default()],
             fd_of: vec![0],
             vstore: -1,
             font_matrix: None,
-        };
-        Runner::new(&font, Sfnt(cs), None).outline(0)
+        }
+    }
+
+    /// The outline of the glyph 0 of the font, its charstring run with the
+    /// work given
+    fn outline_with(font: &Cff2Font, t: &[u8], work: i64) -> R<Cff2Glyph> {
+        let mut r = Runner::new(font, Sfnt(t), None, work);
+        r.outline(0)?;
+        Ok(std::mem::take(&mut r.glyph))
+    }
+
+    /// The outline of a charstring run as the glyph of a CFF2 table of no
+    /// subroutines, with no blends
+    fn outline_of(cs: &[u8]) -> R<Cff2Glyph> {
+        outline_with(&font_of(cs), cs, WORK)
+    }
+
+    /// The charstring of the glyph written, alone
+    fn char_string(g: &Cff2Glyph, advance: i64) -> Vec<u8> {
+        let mut cs = Vec::new();
+        g.append_char_string(&mut cs, advance);
+        cs
     }
 
     /// The operands of a charstring
@@ -1334,13 +1429,13 @@ mod tests {
             &ints(&[-18, -28]),
             &[21, 14],
         ]);
-        assert_eq!(g.char_string(500), want);
+        assert_eq!(char_string(&g, 500), want);
         let mut long = Cff2Glyph { ops: b"M".to_vec(), points: vec![0, 0] };
         for i in 0..30 {
             long.ops.push(b'L');
             long.points.extend([i + 1, 0]);
         }
-        let rlinetos = long.char_string(0).iter().filter(|&&b| b == 5).count();
+        let rlinetos = char_string(&long, 0).iter().filter(|&&b| b == 5).count();
         assert_eq!(rlinetos, 2, "30 lines in 24 and 6");
     }
 
@@ -1354,8 +1449,8 @@ mod tests {
             vstore: -1,
             font_matrix: None,
         };
-        let mut r = Runner::new(&font, Sfnt(&[]), None);
-        r.scalars = Some(vec![0.5, 0.25]);
+        let mut r = Runner::new(&font, Sfnt(&[]), None, WORK);
+        r.scalars_of = vec![Some(vec![0.5, 0.25])];
         // Two values, 100 and 200, the deltas of 100 (10, 40) and of 200
         // (-20, 8)
         r.stack = vec![7.0, 100.0, 200.0, 10.0, 40.0, -20.0, 8.0, 2.0];
@@ -1377,14 +1472,54 @@ mod tests {
             vstore: -1,
             font_matrix: None,
         };
-        let g = Runner::new(&font, Sfnt(&data), None).outline(0).unwrap();
+        let g = outline_with(&font, &data, WORK).unwrap();
         assert_eq!((g.ops.as_slice(), g.points.as_slice()), (&b"M"[..], &[10, 20][..]));
         // A subroutine that calls itself
         let font = Cff2Font { global_subrs: vec![(0, cs.len() as i64)], ..font };
-        let err = Runner::new(&font, Sfnt(&cs), None).outline(0).err().unwrap();
+        let err = outline_with(&font, &cs, WORK).err().unwrap();
         assert!(err.contains("too deep"), "{err}");
         for (count, bias) in [(0, 107), (1239, 107), (1240, 1131), (33899, 1131), (33900, 32768)] {
             assert_eq!(subr_bias(count), bias, "{count} subroutines");
+        }
+    }
+
+    /// The work of a whole font is limited, not only that of each glyph: a
+    /// glyph of a moveto and 30 lines, 31 operators and 31 points, needs 62
+    /// units
+    #[test]
+    fn the_work_of_the_font() {
+        let mut cs = cat(&[&ints(&[0, 0]), &[21]]);
+        for _ in 0..30 {
+            cs.extend(ints(&[1, 1]));
+            cs.push(5);
+        }
+        let font = font_of(&cs);
+        let g = outline_with(&font, &cs, 63).unwrap();
+        assert_eq!(g.ops.len(), 31, "63 units of work");
+        let err = outline_with(&font, &cs, 50).err().unwrap();
+        assert!(err.contains("more work than its size"), "50 units of work: {err}");
+    }
+
+    /// The INDEX of the charstrings in one buffer is that of append_index,
+    /// and of the size it has
+    #[test]
+    fn the_index_of_one_buffer() {
+        for sizes in [vec![], vec![0], vec![3, 0, 5], vec![200, 60], vec![70000, 1], vec![1 << 24]] {
+            let objects: Vec<Vec<u8>> = sizes.iter().map(|&n| (0..n).map(|i| i as u8).collect()).collect();
+            let slices: Vec<&[u8]> = objects.iter().map(Vec::as_slice).collect();
+            let (buffer, ends) = (
+                objects.concat(),
+                objects.iter().scan(0, |e, o| {
+                    *e += o.len();
+                    Some(*e)
+                }),
+            );
+            let ends: Vec<usize> = ends.collect();
+            let (mut want, mut got) = (Vec::new(), Vec::new());
+            append_index(&mut want, &slices);
+            append_index_of(&mut got, &buffer, &ends);
+            assert!(got == want, "{sizes:?}");
+            assert_eq!(index_size_of(&buffer, &ends), want.len(), "{sizes:?}");
         }
     }
 

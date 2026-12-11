@@ -360,3 +360,62 @@ fn any_bytes_of_a_variable_otf_refused_or_made_never_a_panic() {
         let _ = instance_font(&bad, &[("wght", 450.5)]);
     }
 }
+
+/// A CFF2 table of the glyphs, each calling the one global subroutine,
+/// which draws the lines: its Top DICT, its global subroutine, its
+/// CharStrings and one Font DICT of an empty Private DICT
+fn cff2_of_one_subroutine(glyphs: usize, lines: usize) -> Vec<u8> {
+    let int = |v: usize| [29, (v >> 24) as u8, (v >> 16) as u8, (v >> 8) as u8, v as u8];
+    let index = |objects: &[&[u8]]| {
+        let mut b = (objects.len() as u32).to_be_bytes().to_vec();
+        b.push(4);
+        let mut offset = 1;
+        b.extend((offset as u32).to_be_bytes());
+        for o in objects {
+            offset += o.len();
+            b.extend((offset as u32).to_be_bytes());
+        }
+        b.extend(objects.concat());
+        b
+    };
+    let subr: Vec<u8> = [140, 140, 5].repeat(lines); // 1 1 rlineto
+    let global_subrs = index(&[&subr]);
+    let char_strings = index(&vec![&[32u8, 29][..]; glyphs]); // -107 callgsubr
+    let fd_array = index(&[&[139, 139, 18]]); // A Private DICT of 0 bytes at 0
+    let char_strings_at = 5 + 13 + global_subrs.len();
+    let fd_array_at = char_strings_at + char_strings.len();
+    let mut top = int(char_strings_at).to_vec();
+    top.push(17);
+    top.extend(int(fd_array_at));
+    top.extend([12, 36]);
+    let mut t = vec![2, 0, 5, 0, top.len() as u8];
+    t.extend([top, global_subrs, char_strings, fd_array].concat());
+    t
+}
+
+/// The font with its CFF2 table replaced by the one given, put at its end
+fn with_cff2(font: &[u8], cff2: &[u8]) -> Vec<u8> {
+    let mut out = font.to_vec();
+    out.resize(out.len().next_multiple_of(4), 0);
+    let count = u16_at(font, 4) as usize;
+    let r = 12 + 16 * (0..count).find(|&i| &font[12 + 16 * i..16 + 16 * i] == b"CFF2").unwrap();
+    let record = [(out.len() as u32).to_be_bytes(), (cff2.len() as u32).to_be_bytes()].concat();
+    out[r + 8..r + 16].copy_from_slice(&record);
+    out.extend_from_slice(cff2);
+    out
+}
+
+#[test]
+fn the_work_of_a_whole_variable_otf_limited() {
+    // Each glyph of Source Sans 3 Italic calling a subroutine of 2,000 lines:
+    // 4,001 units of work each, well within the limits of a glyph, but some
+    // 7.6 million in all, past the 16 for each byte of the table and the
+    // 16 x 65,536 more. Go refuses it in the same words
+    let font = cff2_font();
+    let glyphs = u16_at(table(&font, b"maxp").unwrap(), 4) as usize;
+    let err = instance_font(&with_cff2(&font, &cff2_of_one_subroutine(glyphs, 2000)), &[]).unwrap_err();
+    assert!(err.contains("a CFF2 table of more work than its size can hold"), "{err}");
+    // Of 20 lines, the font is made
+    let made = instance_font(&with_cff2(&font, &cff2_of_one_subroutine(glyphs, 20)), &[("wght", 350.0)]).unwrap();
+    assert!(table(&made, b"CFF ").is_some());
+}
