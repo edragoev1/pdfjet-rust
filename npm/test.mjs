@@ -261,7 +261,7 @@ await refused("not-a-font", doc, { fonts: { myserif: new TextEncoder().encode("n
 await refused("variable-axis-unknown", doc, { fonts: { myserif: { variable: plexVariable, axes: { wdht: 90 } } } }, "fonts.myserif: The font has no axis wdht: its axes are wght, wdth.");
 await refused("variable-otf-as-bytes", doc, { fonts: { myserif: sansVariable } },
     "a variable .otf, of CFF2 outlines, is loaded with VariableFont, or in JavaScript as { variable, axes }");
-await refused("variable-not-variable", doc, { fonts: { myserif: { variable: serif.regular, axes: { wght: 350 } } } }, "fonts.myserif: The font is not a variable TrueType font");
+await refused("variable-not-variable", doc, { fonts: { myserif: { variable: serif.regular, axes: { wght: 350 } } } }, "fonts.myserif: The font is not a variable font");
 // 2d. A file attached, through the files of the options: read back whole
 {
     const csv = new TextEncoder().encode("month,orders\n2026-01,135\n");

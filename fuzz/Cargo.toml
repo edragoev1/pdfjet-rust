@@ -89,6 +89,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "varfont"
+path = "fuzz_targets/varfont.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "svg_path"
 path = "fuzz_targets/svg_path.rs"
 test = false

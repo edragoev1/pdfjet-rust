@@ -16,6 +16,7 @@ panic in the WebAssembly of @pdfjet/core is a trap.
 | `xml` | XML, `xml_parser::parse_xml` |
 | `decompressor` | the data of a filter of a PDF stream, the first byte picking the filter and the predictor |
 | `otf` | a font, `OpenTypeFont::new`, and its CFF table (or the bytes) subset, `cff_subset::subset_cff` |
+| `varfont` | a variable font, `varfont::VariableFont::new`, and its instances at the least, default and greatest values of its axes, each read back by `OpenTypeFont::new` |
 | `image_size` | an image measured before a request is drawn: its kind, a PNG's pixels, an SVG's cost |
 | `svg_path` | (lossy UTF-8) the `d` of an SVG path |
 | `markup` | (lossy UTF-8) a paragraph of markup |
@@ -33,9 +34,10 @@ folder:
 `-s none`: the crate is safe Rust but for src/wasm.rs, which no target
 builds; without AddressSanitizer a run is faster and its memory is what the
 code takes. The `-max_len` of each: 65536 for documents, images, PDFs and
-the image size (70000 for `font` and `otf`, whose seeds are larger), 32768
-for SVG, XML and requests, 16384 for `decompressor`, 8192 for `markup`, 4096
-for `markdown` (a document of 4 KB of Markdown takes about 10 ms) and
+the image size (70000 for `font` and `otf`, whose seeds are larger, and
+131072 for `varfont`, whose seeds are variable fonts), 32768 for SVG, XML
+and requests, 16384 for `decompressor`, 8192 for `markup`, 4096 for
+`markdown` (a document of 4 KB of Markdown takes about 10 ms) and
 `svg_path`. `-fork=1 -ignore_crashes=1 -ignore_timeouts=1 -ignore_ooms=1`
 keeps a run going past its findings.
 

@@ -137,7 +137,7 @@ fn refusals() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let static_font = std::fs::read(root.join("fonts/IBMPlexSans/IBMPlexSans-Regular.otf")).unwrap();
     let err = instance_font(&static_font, &[("wght", 350.0)]).unwrap_err();
-    assert!(err.contains("not a variable TrueType font"), "{err}");
+    assert!(err.contains("not a variable font: it has no fvar table"), "{err}");
     assert!(instance_font(b"not a font", &[]).is_err());
     let err = instance_font(&font[..30000], &[]).unwrap_err();
     assert!(err.contains("Invalid variable font"), "{err}");
@@ -216,6 +216,26 @@ fn four_megabytes_kept_the_ones_used_last() {
     assert!(vf.cached_bytes() <= 4 << 20, "{}", vf.cached_bytes());
     assert!(Arc::ptr_eq(&w130, &vf.instance(&[("wght", 130.0)]).unwrap()));
     assert!(*w130 == *instance(&[("wght", 130.0)]));
+}
+
+// set_cache_size: 0 keeps none, a smaller size lets go of the ones used
+// least recently, and a size larger than 4 MB keeps more than 4 MB
+#[test]
+fn the_size_of_the_cache_set() {
+    let vf = VariableFont::new(&variable_font()).unwrap();
+    vf.instance(&[("wght", 120.0)]).unwrap();
+    vf.instance(&[("wght", 140.0)]).unwrap();
+    let last = vf.instance(&[("wght", 160.0)]).unwrap();
+    vf.set_cache_size(last.len());
+    assert_eq!(vf.cached_bytes(), last.len());
+    assert!(Arc::ptr_eq(&last, &vf.instance(&[("wght", 160.0)]).unwrap()), "the one used last kept");
+    vf.set_cache_size(0).instance(&[("wght", 200.0)]).unwrap();
+    assert_eq!(vf.cached_bytes(), 0);
+    vf.set_cache_size(64 << 20);
+    for i in 0..25 {
+        vf.instance(&[("wght", 100.0 + 25.0 * i as f32)]).unwrap();
+    }
+    assert!(vf.cached_bytes() > 4 << 20, "{}", vf.cached_bytes());
 }
 
 #[test]

@@ -211,7 +211,7 @@ fn parse_variable_font(file: &[u8]) -> R<(Shape, Points)> {
         return Ok((shape, points));
     }
     if !shape.tables.contains_key(b"fvar") || !shape.tables.contains_key(b"gvar") {
-        return Err("The font is not a variable TrueType font: it has no fvar or no gvar table.".into());
+        return Err("The font is not a variable font: it has no fvar table, or neither a gvar nor a CFF2 table.".into());
     }
     for tag in [b"head", b"hhea", b"hmtx", b"maxp", b"loca", b"glyf"] {
         shape.needed(file, tag)?;
@@ -1912,7 +1912,8 @@ pub struct FontAxis {
 
 /// A variable font read once, a .ttf or a .otf of CFF2 outlines, its
 /// instances made the first time each is asked for and kept, up to 4 MB of
-/// them; the one used least recently goes first, and one larger than 4 MB alone is made and not
+/// them, or as many bytes as set_cache_size sets; the one used least
+/// recently goes first, and one larger than the size alone is made and not
 /// kept. An instance is kept by the values of the axes, in their ranges,
 /// so that one kept is the same, byte for byte, as instance_font makes.
 pub struct VariableFont {
@@ -1922,11 +1923,29 @@ pub struct VariableFont {
     cache: Mutex<Cache>,
 }
 
-#[derive(Default)]
 struct Cache {
     /// Used least recently first
     entries: Vec<(Vec<u64>, Arc<[u8]>)>,
     bytes: usize,
+    /// The most bytes kept
+    limit: usize,
+}
+
+impl Default for Cache {
+    fn default() -> Self {
+        Cache { entries: Vec::new(), bytes: 0, limit: VARIABLE_FONT_CACHE_BYTES }
+    }
+}
+
+impl Cache {
+    /// Lets go of the instances used least recently until those kept and
+    /// the bytes more fit in the limit
+    fn trim(&mut self, more: usize) {
+        while !self.entries.is_empty() && self.bytes + more > self.limit {
+            let (_, first) = self.entries.remove(0);
+            self.bytes -= first.len();
+        }
+    }
 }
 
 impl VariableFont {
@@ -1967,19 +1986,27 @@ impl VariableFont {
     }
 
     fn keep(&self, key: Vec<u64>, instance: Arc<[u8]>) {
-        if instance.len() > VARIABLE_FONT_CACHE_BYTES {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if instance.len() > cache.limit {
             return;
         }
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if cache.entries.iter().any(|(k, _)| *k == key) {
             return; // Made meanwhile by another thread
         }
-        while cache.bytes + instance.len() > VARIABLE_FONT_CACHE_BYTES {
-            let (_, first) = cache.entries.remove(0);
-            cache.bytes -= first.len();
-        }
+        cache.trim(instance.len());
         cache.bytes += instance.len();
         cache.entries.push((key, instance));
+    }
+
+    /// Sets how many bytes of instances the font keeps, 4 MB unless set:
+    /// more for a font whose instances are large, such as Noto Sans CJK, of
+    /// 18 MB each, or 0 to keep none. The instances used least recently are
+    /// let go until those kept fit.
+    pub fn set_cache_size(&self, bytes: usize) -> &Self {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.limit = bytes;
+        cache.trim(0);
+        self
     }
 
     /// The bytes of the instances kept
