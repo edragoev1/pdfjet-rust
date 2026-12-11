@@ -118,12 +118,36 @@ function faceBytes(value, what) {
 
 // The instances of variable fonts made, kept by the font (its bytes, the same
 // object each time) and the values of the axes: up to 4 MB, a dozen of IBM
-// Plex Sans, the one used least recently let go first. They are kept here,
+// Plex Sans, or the size setVariableFontCacheSize sets, the one used least
+// recently let go first. They are kept here,
 // in JavaScript's memory, which is let go, not in the module's, which never
 // shrinks. A Map keeps its keys in the order set: one used is set again, last.
 const INSTANCES_BYTES = 4 << 20;
 const instances = new Map();
 let instancesBytes = 0;
+let instancesLimit = INSTANCES_BYTES;
+
+// Sets how many bytes of instances of variable fonts are kept, 4 MB unless
+// set: more for a font whose instances are large, such as Noto Sans CJK, of
+// 18 MB each, or 0 to keep none. Those used least recently are let go until
+// those kept fit.
+export function setVariableFontCacheSize(bytes) {
+    if (typeof bytes !== "number" || !(bytes >= 0)) {
+        throw new TypeError("setVariableFontCacheSize: a number of bytes, 0 or more");
+    }
+    instancesLimit = bytes;
+    trimInstances(0);
+}
+
+// Lets go of the instances used least recently until those kept and the
+// bytes more fit in the size
+function trimInstances(more) {
+    for (const [k, v] of instances) {
+        if (instancesBytes + more <= instancesLimit) break;
+        instances.delete(k);
+        instancesBytes -= v.length;
+    }
+}
 // A number for each ArrayBuffer of a variable font given, for the keys
 const fontNumbers = new WeakMap();
 let fontCount = 0;
@@ -151,12 +175,8 @@ function instanceOf({ variable, axes = {} }, what) {
     const code = call2(exports.instance_font, font, json);
     const instance = takeResult();
     if (code !== 0) throw new PdfjetError(`${what}: ${new TextDecoder().decode(instance)}`);
-    if (instance.length <= INSTANCES_BYTES) {
-        for (const [k, v] of instances) {
-            if (instancesBytes + instance.length <= INSTANCES_BYTES) break;
-            instances.delete(k);
-            instancesBytes -= v.length;
-        }
+    if (instance.length <= instancesLimit) {
+        trimInstances(instance.length);
         instances.set(key, instance);
         instancesBytes += instance.length;
     }

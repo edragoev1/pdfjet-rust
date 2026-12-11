@@ -284,7 +284,8 @@ export interface FontFaces {
 /**
  * A variable font, a .ttf with fvar and gvar tables or a .otf with fvar and CFF2 tables (such as Source Serif 4), at
  * the values of its axes, by their tags, such as { wght: 350 }: PDFjet makes the instance, a static font, and keeps it
- * for the next documents, up to 4 MB of instances. They are kept by the bytes given: give the same object each time.
+ * for the next documents, up to 4 MB of instances, or the size setVariableFontCacheSize sets. They are kept by the
+ * bytes given: give the same object each time.
  * An axis not given keeps its default, and a value outside an axis's range is taken as its nearest end.
  */
 export interface VariableFace {
@@ -387,6 +388,13 @@ export function pdf(document: Document | string, options?: Options): Promise<Uin
 
 /** The PDF signed by an incremental update, PAdES B-B, B-T, B-LT or B-LTA: its bytes stay, the signature after them. PDFjet Pro's module. */
 export function sign(pdf: Bytes, options: SignOptions): Promise<Uint8Array<ArrayBuffer>>;
+
+/**
+ * Sets how many bytes of instances of variable fonts are kept for the next documents, 4 MB unless set: more for a font
+ * whose instances are large, such as Noto Sans CJK, of 18 MB each, or 0 to keep none. Those used least recently are
+ * let go until those kept fit.
+ */
+export function setVariableFontCacheSize(bytes: number): void;
 
 /**
  * Loads the WebAssembly module before the first pdf(), or from elsewhere:

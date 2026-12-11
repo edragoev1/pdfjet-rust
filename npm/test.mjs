@@ -11,7 +11,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { bold, DocumentBuilder, italic as italicRun, link, pdf, PdfjetError } from "./index.js";
+import {
+    bold, DocumentBuilder, italic as italicRun, link, pdf, PdfjetError, setVariableFontCacheSize,
+} from "./index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const examples = path.join(here, "../json-examples");
@@ -194,6 +196,22 @@ const plexVariable = fs.readFileSync(path.join(testFonts, "IBMPlexSansVariable/I
     same(again) === same(fs.readFileSync(file)) && kept < first
         ? pass(`variable: the instances kept, the PDF the same (${first.toFixed(1)} ms, then ${kept.toFixed(1)} ms)`)
         : fail("variable", `kept ${kept.toFixed(1)} ms, first ${first.toFixed(1)} ms`);
+    // A cache of 0 keeps none: the instances made again, the PDF the same
+    setVariableFontCacheSize(0);
+    start = performance.now();
+    const none = await pdf(d, { fonts });
+    const made = performance.now() - start;
+    setVariableFontCacheSize(4 << 20);
+    same(none) === same(fs.readFileSync(file)) && made > kept
+        ? pass(`variable: a cache of 0 keeps none, the PDF the same (${made.toFixed(1)} ms, not ${kept.toFixed(1)})`)
+        : fail("variable", `a cache of 0: ${made.toFixed(1)} ms, kept ${kept.toFixed(1)} ms`);
+    let refused = false;
+    try {
+        setVariableFontCacheSize(-1);
+    } catch (e) {
+        refused = e instanceof TypeError;
+    }
+    refused ? pass("variable: a negative cache size refused") : fail("variable", "a negative cache size not refused");
 }
 
 // 2d. A variable .otf, of CFF2 outlines, at the weights given: its

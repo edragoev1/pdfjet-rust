@@ -2,6 +2,7 @@
 // module is loaded at the first pdf(); init() loads it sooner, or from
 // elsewhere (a URL, a Response, bytes, a WebAssembly.Module).
 import { PdfjetError, ready, restarted, setModule, sign as signPdf, write } from "./core.js";
+export { setVariableFontCacheSize } from "./core.js";
 import { BaseBuilder } from "./builder.js";
 
 export { PdfjetError };
