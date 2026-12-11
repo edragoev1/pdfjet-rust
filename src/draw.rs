@@ -150,6 +150,7 @@ pub struct Measure<'a> {
     files: HashMap<String, Arc<[u8]>>,
     fonts: HashMap<String, FontId>,
     empty: Value,
+    ligatures: bool,
 }
 
 impl<'a> Measure<'a> {
@@ -160,6 +161,16 @@ impl<'a> Measure<'a> {
             files: HashMap::new(),
             fonts: HashMap::new(),
             empty: Value::Null,
+            ligatures: false,
+        }
+    }
+
+    /// Measures with the standard ligatures of the fonts, as a document of
+    /// "ligatures": true draws them: each font added from now on
+    pub fn set_ligatures(&mut self, ligatures: bool) {
+        self.ligatures = ligatures;
+        for id in self.fonts.values() {
+            self.pdf.fonts[*id].set_ligatures(ligatures);
         }
     }
 
@@ -171,6 +182,7 @@ impl<'a> Measure<'a> {
         let bytes = self.file(name)?;
         let id = self.pdf.add_font(bytes)?;
         self.pdf.fonts[id].set_kern_pairs(true);
+        self.pdf.fonts[id].set_ligatures(self.ligatures);
         self.fonts.insert(name.to_string(), id);
         Ok(id)
     }

@@ -2855,6 +2855,13 @@ pub fn write_json_with(
     if let Some(prepare) = extension.and_then(|e| e.prepare) {
         prepare(&mut doc, files)?;
     }
+    // The standard ligatures, fi, fl, ffi, of every font: off unless asked
+    // for, in a document of content and in one made from a template
+    options.ligatures = match doc.get("ligatures") {
+        None => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err("ligatures: true or false".into()),
+    };
     if let Some(template) = extension.and_then(|e| e.template)
         && let Some(placed) = template(&doc, files, fonts)?
     {
@@ -2914,12 +2921,6 @@ pub fn write_json_with(
         }
         Some(_) => return Err("page.margins: four points, top, right, bottom, left".into()),
         None => [54.0; 4],
-    };
-    // The standard ligatures, fi, fl, ffi, of every font: off unless asked for
-    options.ligatures = match doc.get("ligatures") {
-        None => false,
-        Some(Value::Bool(on)) => *on,
-        Some(_) => return Err("ligatures: true or false".into()),
     };
     options.compliance = Compliance::PdfA3aUa1;
     let low_memory = options.low_memory_images;
