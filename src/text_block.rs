@@ -100,7 +100,7 @@ impl TextBlock {
         if w < 0.0 { 0.0 } else { w }
     }
 
-    fn layout(&self, fonts: &[crate::font::Font]) -> (Vec<TextBlockLine>, f64, f64, f64) {
+    pub(crate) fn layout(&self, fonts: &[crate::font::Font]) -> (Vec<TextBlockLine>, f64, f64, f64) {
         let font = &fonts[self.font];
         let size = self.font_size;
         let ascent = font.get_ascent(size);
@@ -108,9 +108,11 @@ impl TextBlock {
         let leading = f(f(f(ascent + descent) + font.get_line_gap(size)) * self.line_spacing);
         let string_width = |t: &[u32]| string_width_fb(fonts, self.font, self.fallback_font, size, size, t);
         let runs = Runs { font, size };
-        let usable = |_: &[u32]| true;
-        // Measured by runs unless the font draws ligatures, which a run
-        // joined to another could make
+        // Words joined at a zero width space, with no space between them, may
+        // make a ligature of the end of one and the start of the next
+        let usable = |paragraph: &[u32]| !(font.ligates() && paragraph.contains(&0x200b));
+        // Measured by runs unless a ligature of the font takes in the space,
+        // which a run joined to another could make
         let runs_of = font.measures_by_runs().then_some((&runs, &usable as &dyn Fn(&[u32]) -> bool));
         let mut lines = text_block_lines(&self.text, self.text_area_width(), &string_width, runs_of);
         let mut block_height = f(f(lines.len() as f64 * leading) + f(2.0 * self.padding));

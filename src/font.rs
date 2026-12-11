@@ -4,7 +4,7 @@
 use crate::characters::{is_control, is_ignorable, is_joiner_or_rlm};
 use crate::gpos::{GposTables, read_gpos};
 use crate::kerning::Kerning;
-use crate::ligature::{GsubCache, Ligatures};
+use crate::ligature::{GsubCache, LigatedGlyph, Ligatures};
 use crate::otf::{GlyphMap, OpenTypeFont, is_mark, is_nonspacing_mark, unicode_of_glyphs};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -442,11 +442,17 @@ impl Font {
     }
 
     /// string_width of the font sums whole font units, so that a width can
-    /// be made of runs: a font with no ligatures, which a run joined to
-    /// another could make
+    /// be made of runs: a font with no ligatures, or, with its ligatures on,
+    /// one whose space no ligature takes in, so that none is drawn across
+    /// the space where two runs of words are joined. TextBlock measured the
+    /// whole line again for each word with them, five times the time of a
+    /// text block without (11 December 2026)
     #[inline]
     pub fn measures_by_runs(&self) -> bool {
-        !self.ligates()
+        match self.ligatures_read() {
+            None => true,
+            Some(l) => !l.takes_in(self.drawn_glyph(0x20).0),
+        }
     }
 
     #[inline]
@@ -568,7 +574,11 @@ impl Font {
         i
     }
 
+    /// The run of the text, what string_width sums of it
     pub fn run(&self, text: &[u32]) -> TextRun {
+        if let Some(glyphs) = self.ligated_runes(text) {
+            return self.ligated_run(&glyphs);
+        }
         let mut advance = 0;
         for &c in text {
             advance += self.advance(c);
@@ -590,6 +600,23 @@ impl Font {
             last = gid;
         }
         TextRun { advance, kerning, first, last }
+    }
+
+    /// The run of the glyphs of a text with its ligatures, what
+    /// ligated_advance sums of them
+    fn ligated_run(&self, glyphs: &[LigatedGlyph]) -> TextRun {
+        let mut r = TextRun { advance: 0, kerning: 0, first: -1, last: -1 };
+        let kerns = self.kerns();
+        for g in glyphs {
+            r.advance += self.glyph_advance(g.gid);
+            if r.first < 0 {
+                r.first = g.gid;
+            } else if kerns {
+                r.kerning += self.glyph_kerning(r.last, g.gid);
+            }
+            r.last = g.gid;
+        }
+        r
     }
 
     pub fn join_runs(&self, a: TextRun, b: TextRun) -> TextRun {

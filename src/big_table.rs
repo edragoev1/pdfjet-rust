@@ -1123,4 +1123,83 @@ mod tests {
             }
         }
     }
+
+    // With ligatures on, TextBlock and BigTable measure a line a word at a
+    // time, by runs, when no ligature takes in the space: the same lines, to
+    // the bit, as the line measured whole again for each word. Random
+    // paragraphs of words with and without ligatures, kerned and not, at
+    // widths where a word decides by a hair (TestLigaturesMeasuredByRunsAsWhole)
+    #[test]
+    fn ligatures_measured_by_runs_as_whole() {
+        use crate::line_breaking::text_block_lines;
+        use crate::text_block::TextBlock;
+        let pieces = [
+            "office", "ff", "fi", "fl", "ffi", "ffl", "ft", "fj", "AV", "To", "Wa", "y.", "f", "i", "word", "Ünïcödé",
+            "Ж", "€12.50", "a", "W", "—", "\u{ad}fi", "f\u{ad}f", "supercalifragilistic", "", "f\u{200b}i",
+        ];
+        let mut state: u64 = 925;
+        let mut next = |n: usize| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((state >> 33) % n as u64) as usize
+        };
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let files =
+            ["testdata/fonts/SourceSerif4/SourceSerif4-Regular.ttf", "fonts/IBMPlexSans/IBMPlexSans-Regular.otf"];
+        for file in files {
+            for kern in [true, false] {
+                let bytes: Arc<[u8]> = std::fs::read(format!("{dir}/{file}")).unwrap().into();
+                let mut font = Font::new(&[], bytes, 1).unwrap();
+                font.set_kern_pairs(kern);
+                font.set_ligatures(true);
+                font.size = 9.5;
+                assert!(font.ligates() && font.measures_by_runs(), "{file}: not measured by runs with ligatures");
+                let fonts = [font];
+                let by_runs = Measure { font: 0, fallback: None };
+                // The font as its own fallback: measured whole
+                let whole = Measure { font: 0, fallback: Some(0) };
+                for _ in 0..1500 {
+                    let words: Vec<String> = (0..1 + next(30))
+                        .map(|_| format!("{}{}", pieces[next(pieces.len())], pieces[next(pieces.len())]))
+                        .collect();
+                    let text: Vec<u32> = words.join(" ").chars().map(|c| c as u32).collect();
+                    let mut w = 0.0;
+                    if !text.is_empty() {
+                        w = width(&fonts, by_runs, &text[..1 + next(text.len())]);
+                    }
+                    if next(3) == 0 {
+                        w = (20 + next(300)) as f64;
+                    }
+                    let what = format!("{file} kern {kern}, {:?} at {w}", text_of(&text));
+                    assert_eq!(wrap(&text, &fonts, by_runs, w), wrap(&text, &fonts, whole, w), "BigTable {what}");
+                    let mut block = TextBlock::new(0, 9.5, &text_of(&text));
+                    block.set_size(w, 0.0);
+                    let lines: Vec<Vec<u32>> = block.layout(&fonts).0.into_iter().map(|l| l.text).collect();
+                    let measured = |t: &[u32]| fonts[0].string_width(9.5, t);
+                    let measured_whole: Vec<Vec<u32>> =
+                        text_block_lines(&text, w, &measured, None).into_iter().map(|l| l.text).collect();
+                    assert_eq!(lines, measured_whole, "TextBlock {what}");
+                }
+            }
+        }
+    }
+
+    // A text of 700,000 characters with its ligatures measured as the sum
+    // of its words and spaces: the glyphs of each ligature were taken out of
+    // the text, 66 s for it, the square of its length
+    #[test]
+    fn ligatures_of_a_long_text() {
+        let dir = env!("CARGO_MANIFEST_DIR");
+        let bytes: Arc<[u8]> =
+            std::fs::read(format!("{dir}/testdata/fonts/SourceSerif4/SourceSerif4-Regular.ttf")).unwrap().into();
+        let mut font = Font::new(&[], bytes, 1).unwrap();
+        font.set_ligatures(true);
+        let runes = |s: &str| -> Vec<u32> { s.chars().map(|c| c as u32).collect() };
+        let text = runes(&"office ".repeat(100_000));
+        let glyphs = font.ligated_runes(&text).unwrap();
+        let word = font.ligated_runes(&runes("office ")).unwrap();
+        assert_eq!(glyphs.len(), 100_000 * word.len());
+        let units = 100_000 * font.ligated_advance(&word);
+        assert_eq!(font.ligated_advance(&glyphs), units);
+        assert_eq!(font.string_width(10.0, &text), f(f(units as f64 * 10.0) / font.units_per_em));
+    }
 }

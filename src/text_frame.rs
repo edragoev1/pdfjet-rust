@@ -50,7 +50,10 @@ impl Measure {
     /// at a time, not whole again after each: when it has no fallback font,
     /// whose width is then stringWidth's, and its font draws no ligatures
     fn run(&self, fonts: &[Font], text: &[u32]) -> Option<TextRun> {
-        (self.font == self.fallback && fonts[self.font].measures_by_runs()).then(|| fonts[self.font].run(text))
+        // A character at a time: a ligature is of the characters joined,
+        // not of the runs of each, whatever the space
+        let font = &fonts[self.font];
+        (self.font == self.fallback && !font.ligates() && font.measures_by_runs()).then(|| font.run(text))
     }
 
     /// The run of the text with more after it

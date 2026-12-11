@@ -54,6 +54,9 @@ pub fn text_block_lines(text: &[u32], width: f64, string_width: Measure, runs: R
             // The line measured as it grows, a character at a time, by its
             // run, not whole again after each character
             let mut sb: Vec<u32> = Vec::new();
+            // A ligature is of the characters joined, not of the runs of
+            // each: with ligatures, by runs a word at a time only
+            let r = r.filter(|r| !r.font.ligates());
             let mut sb_run = r.map(|r| r.font.run(&[]));
             for &ch in &text {
                 sb.push(ch);
@@ -168,7 +171,9 @@ fn wrap_words(out: &mut Vec<BrokenLine>, paragraph: &[u32], width: f64, string_w
                     line.reset();
                     continue;
                 }
-                let rest = append_broken_word_lines(out, &word, width, string_width, runs);
+                // Broken a character at a time: by runs only with no ligatures
+                let by_characters = runs.filter(|r| !r.font.ligates());
+                let rest = append_broken_word_lines(out, &word, width, string_width, by_characters);
                 if rest < word.len() {
                     line.add(&word[rest..], separator, None);
                 }

@@ -41,6 +41,9 @@ pub struct Ligatures {
     firsts: Vec<u64>,
     /// A bit for each glyph a ligature is drawn with
     glyphs: Vec<u64>,
+    /// A bit for each glyph after the first of a ligature, so that a text
+    /// can be measured a word at a time when no ligature takes in the space
+    parts: Vec<u64>,
 }
 
 /// The GSUB table of the bytes of a font, its ligatures read the first
@@ -87,6 +90,12 @@ impl Ligatures {
     #[inline]
     fn begins(&self, gid: i64) -> bool {
         has_bit(&self.firsts, gid)
+    }
+
+    /// A ligature is drawn of the glyph: it begins one, or is one of the
+    /// glyphs after the first
+    pub fn takes_in(&self, gid: i64) -> bool {
+        self.begins(gid) || has_bit(&self.parts, gid)
     }
 
     /// The glyph is drawn for a ligature
@@ -215,7 +224,10 @@ impl Ligatures {
                 }
                 g.work -= component_count;
                 let components: Vec<i64> = (0..component_count - 1).map(|k| g.u16(at + 4 + 2 * k)).collect();
-                if !components.iter().all(|&c| is_glyph(g, c)) || !Self::mark(g, &mut self.glyphs, glyph) {
+                // Each component marked in parts, in the order of Go's reader,
+                // so that the work left reads the same ligatures
+                let valid = components.iter().all(|&c| is_glyph(g, c) && Self::mark(g, &mut self.parts, c));
+                if !valid || !Self::mark(g, &mut self.glyphs, glyph) {
                     continue;
                 }
                 list.push(Ligature { glyph, components });
@@ -234,6 +246,21 @@ pub struct LigatedGlyph {
     pub gid: i64,
     pub start: usize,
     pub end: usize,
+}
+
+/// The first of the ligatures that the glyphs from i are drawn of: its
+/// glyphs after the first, with no break before any of them
+fn ligature_at<'a>(
+    ligatures: Option<&'a Vec<Ligature>>,
+    glyphs: &[LigatedGlyph],
+    breaks: &[bool],
+    i: usize,
+) -> Option<&'a Ligature> {
+    ligatures?.iter().find(|lig| {
+        let n = lig.components.len();
+        i + n < glyphs.len()
+            && lig.components.iter().enumerate().all(|(k, &c)| !breaks[i + 1 + k] && glyphs[i + 1 + k].gid == c)
+    })
 }
 
 /// A ligature can be drawn for the character: a Latin, Greek, Cyrillic or
@@ -276,36 +303,36 @@ impl Font {
             broken = !is_ligatable(c);
         }
         let mut ligated = false;
+        // Each lookup in one pass over the glyphs, a ligature written in place
+        // of the glyphs it is drawn of: the glyphs taken out of the vector for
+        // each ligature made the text's time the square of its length, 66 s
+        // for 700,000 characters (11 December 2026)
         for lookup in &l.lookups {
+            let mut w = 0;
             let mut i = 0;
             while i < glyphs.len() {
-                if !is_ligatable(runes[glyphs[i].start]) {
-                    i += 1;
+                let g = glyphs[i];
+                // Most glyphs begin no ligature: the bit of the glyph, before
+                // the lookup's map is looked in
+                if l.begins(g.gid)
+                    && is_ligatable(runes[g.start])
+                    && let Some(lig) = ligature_at(lookup.get(&g.gid), &glyphs, &breaks, i)
+                {
+                    let n = lig.components.len();
+                    glyphs[w] = LigatedGlyph { gid: lig.glyph, start: g.start, end: glyphs[i + n].end };
+                    breaks[w] = breaks[i];
+                    w += 1;
+                    i += n + 1;
+                    ligated = true;
                     continue;
                 }
-                if let Some(set) = lookup.get(&glyphs[i].gid) {
-                    for lig in set {
-                        let n = lig.components.len();
-                        if i + n >= glyphs.len() {
-                            continue;
-                        }
-                        let matched = lig
-                            .components
-                            .iter()
-                            .enumerate()
-                            .all(|(k, &c)| !breaks[i + 1 + k] && glyphs[i + 1 + k].gid == c);
-                        if !matched {
-                            continue;
-                        }
-                        glyphs[i] = LigatedGlyph { gid: lig.glyph, start: glyphs[i].start, end: glyphs[i + n].end };
-                        glyphs.drain(i + 1..i + 1 + n);
-                        breaks.drain(i + 1..i + 1 + n);
-                        ligated = true;
-                        break;
-                    }
-                }
+                glyphs[w] = g;
+                breaks[w] = breaks[i];
+                w += 1;
                 i += 1;
             }
+            glyphs.truncate(w);
+            breaks.truncate(w);
         }
         ligated.then_some(glyphs)
     }
