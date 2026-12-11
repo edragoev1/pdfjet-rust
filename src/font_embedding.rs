@@ -269,7 +269,8 @@ fn to_unicode_cmap(font: &Font, kept: Option<&[bool]>) -> String {
         *sb += &format!("{} beginbfchar\n{}endbfchar\n", list.len(), list.concat());
     };
     let program = font.program.borrow();
-    let mut entries: Vec<(i64, usize)> = Vec::new();
+    // Of each glyph, its character, and the text of a ligature's glyph
+    let mut entries: Vec<(i64, usize, Option<&str>)> = Vec::new();
     for gid in 1..font.unicode_of.len() {
         if let Some(k) = kept
             && (gid >= k.len() || !k[gid])
@@ -280,14 +281,23 @@ fn to_unicode_cmap(font: &Font, kept: Option<&[bool]>) -> String {
         let drawn = program.first_char(gid as i64);
         if drawn >= 0 {
             c = drawn;
+        } else if let Some(text) = program.ligature_texts.get(&(gid as i64)) {
+            // The glyph of a ligature, drawn for its letters: with no
+            // character of its own, or one not drawn, as U+FB01 of fi
+            entries.push((text.chars().next().map_or(0, |c| c as i64), gid, Some(text)));
+            continue;
         }
         if c >= 0 {
-            entries.push((c, gid));
+            entries.push((c, gid, None));
         }
     }
-    entries.sort_by_key(|e| e.0);
-    for (c, gid) in entries {
-        let letters = letters_of(c as u32).unwrap_or_else(|| vec![c as u32]);
+    // By character, then by glyph on ties: the glyph of f before its ligatures
+    entries.sort_by_key(|e| (e.0, e.1));
+    for (c, gid, text) in entries {
+        let letters = match text {
+            Some(text) => text.chars().map(|c| c as u32).collect(),
+            None => letters_of(c as u32).unwrap_or_else(|| vec![c as u32]),
+        };
         let hex: String = letters.iter().map(|&l| unicode_hex(l)).collect();
         list.push(format!("<{:04x}> <{hex}>\n", gid & 0xffff));
         if list.len() == 100 {

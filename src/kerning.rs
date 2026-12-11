@@ -21,7 +21,7 @@ struct PairSubtable {
     class_advance: Vec<i16>,
 }
 
-fn grow(t: &mut Table, length: i64, grown: i64, per_word: i64) -> bool {
+pub(crate) fn grow(t: &mut Table, length: i64, grown: i64, per_word: i64) -> bool {
     let work = (grown + per_word - 1) / per_word - (length + per_word - 1) / per_word;
     if work > t.work {
         t.work = 0;
@@ -175,7 +175,7 @@ impl Kerning {
     }
 
     #[inline]
-    fn is_kernable(&self, gid: i64) -> bool {
+    pub(crate) fn is_kernable(&self, gid: i64) -> bool {
         gid > 0 && (gid as usize) < self.kernable.len() && self.kernable[gid as usize] != 0
     }
 
@@ -192,7 +192,7 @@ impl Kerning {
         self.pair(first, second)
     }
 
-    fn pair(&self, first: i64, second: i64) -> i64 {
+    pub(crate) fn pair(&self, first: i64, second: i64) -> i64 {
         if first < 0 || second < 0 {
             return 0;
         }
@@ -291,7 +291,9 @@ impl Kerning {
     }
 }
 
-fn default_features(g: &mut Table, feature_count: i64) -> Vec<bool> {
+/// The features of the default languages of the scripts of the GPOS or
+/// GSUB table, by their index in the feature list
+pub(crate) fn default_features(g: &mut Table, feature_count: i64) -> Vec<bool> {
     let mut features = vec![false; feature_count as usize];
     let script_list = g.start + g.u16(g.start + 4);
     let script_count = g.u16(script_list);

@@ -48,9 +48,9 @@ impl Measure {
 
     /// What the text sums to, for a text measured as it grows, a character
     /// at a time, not whole again after each: when it has no fallback font,
-    /// whose width is then stringWidth's
+    /// whose width is then stringWidth's, and its font draws no ligatures
     fn run(&self, fonts: &[Font], text: &[u32]) -> Option<TextRun> {
-        (self.font == self.fallback).then(|| fonts[self.font].run(text))
+        (self.font == self.fallback && fonts[self.font].measures_by_runs()).then(|| fonts[self.font].run(text))
     }
 
     /// The run of the text with more after it

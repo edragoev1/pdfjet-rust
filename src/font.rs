@@ -4,6 +4,7 @@
 use crate::characters::{is_control, is_ignorable, is_joiner_or_rlm};
 use crate::gpos::{GposTables, read_gpos};
 use crate::kerning::Kerning;
+use crate::ligature::{GsubCache, Ligatures};
 use crate::otf::{GlyphMap, OpenTypeFont, is_mark, is_nonspacing_mark, unicode_of_glyphs};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -34,6 +35,9 @@ pub struct FontProgram {
     /// ASCII, as ascii_gid: a font may give two characters one glyph
     pub plain_checked: Vec<u8>,
     pub ascii_plain: [bool; 95],
+    /// The text first drawn with each ligature's glyph, for the ToUnicode
+    /// map: "fi" of the glyph of the fi ligature
+    pub ligature_texts: HashMap<i64, String>,
 }
 
 impl FontProgram {
@@ -49,6 +53,7 @@ impl FontProgram {
             ascii_plain: [false; 95],
             used: vec![0; count.div_ceil(64) * 64],
             chars: Vec::new(),
+            ligature_texts: HashMap::new(),
         };
         p.add(0);
         p
@@ -88,6 +93,21 @@ impl FontProgram {
             self.chars[g] = c;
         }
         first
+    }
+
+    /// The text recorded as the one drawn with the ligature's glyph, unless
+    /// one was; true if the glyph is copied as another text: one drawn with
+    /// it first, or a character, as U+FB01 of the glyph of fi, which the
+    /// glyph is then copied as
+    pub fn use_ligature(&mut self, gid: i64, text: &str) -> bool {
+        if let Some(first) = self.ligature_texts.get(&gid) {
+            return first != text;
+        }
+        if self.first_char(gid) >= 0 {
+            return true;
+        }
+        self.ligature_texts.insert(gid, text.to_string());
+        false
     }
 }
 
@@ -161,6 +181,8 @@ pub struct FontData {
     pub plain_gid: Vec<u16>,
     pub has_gpos: bool,
     pub gpos: Option<Arc<GposCache>>,
+    /// The GSUB table, its ligatures read when they are first turned on
+    pub gsub: Option<GsubCache>,
     pub checksum: u64,
     pub cff: bool,
     cff_off: usize,
@@ -181,6 +203,7 @@ pub struct Font {
     pub program: Rc<RefCell<FontProgram>>,
     pub size: f64,
     pub kern_pairs: bool,
+    pub ligatures: bool,
 }
 
 impl std::ops::Deref for Font {
@@ -212,8 +235,11 @@ static FONT_CACHE: OnceLock<Mutex<FontCache>> = OnceLock::new();
 /// module holds for good, stay read.
 pub fn release_unused_fonts() {
     if let Some(cache) = FONT_CACHE.get() {
-        // Held only by the cache: its entry, and the GPOS cache's copy
-        cache.lock().unwrap().retain(|_, (buf, data)| Arc::strong_count(buf) > 1 + usize::from(data.gpos.is_some()));
+        // Held only by the cache: its entry, and the copies of the GPOS
+        // cache and the GSUB table
+        cache.lock().unwrap().retain(|_, (buf, data)| {
+            Arc::strong_count(buf) > 1 + usize::from(data.gpos.is_some()) + usize::from(data.gsub.is_some())
+        });
     }
     if let Some(cache) = GPOS_CACHE.get() {
         cache.lock().unwrap().retain(|_, gpos| Arc::strong_count(gpos) > 1);
@@ -229,6 +255,7 @@ fn font_data_of(buf: &Arc<[u8]>) -> Result<Arc<FontData>, String> {
     check_embedding(&otf)?;
     let unicode_of = unicode_of_glyphs(&otf.unicode_to_gid);
     let gpos = otf.gpos.map(|t| gpos_cache_of(buf, t.offset, t.length, otf.num_glyphs));
+    let gsub = otf.gsub.map(|t| GsubCache::new(buf.clone(), t.offset, t.length, otf.num_glyphs));
     let mut d = FontData {
         name: otf.font_name,
         info: otf.font_info,
@@ -251,6 +278,7 @@ fn font_data_of(buf: &Arc<[u8]>) -> Result<Arc<FontData>, String> {
         plain_gid: vec![0; (PLAIN_END - 0x20) as usize],
         has_gpos: otf.gpos.is_some(),
         gpos,
+        gsub,
         checksum: 0,
         cff: otf.cff,
         cff_off: otf.cff_off,
@@ -354,6 +382,7 @@ impl Font {
             program,
             size: 12.0,
             kern_pairs: false,
+            ligatures: false,
         })
     }
 
@@ -378,9 +407,65 @@ impl Font {
         self.kern_pairs && self.gpos.is_some()
     }
 
+    /// The standard ligatures of the font turned on or off: fi, fl, ffi and
+    /// the others of the liga feature of its GSUB table, drawn as one glyph
+    /// each where the font has one. Off by default, as text that does not
+    /// ask for them is as fast as it was. A font with ligatures measures its
+    /// text as it draws it: string_width and the wrapping and alignment of
+    /// text lines, text blocks and tables count the ligatures' advances.
+    /// Text copied or searched in the PDF is its letters, as a ligature's
+    /// glyph maps to them. Latin, Greek and Cyrillic text is drawn with
+    /// ligatures; the text of other scripts, and of marks the font places,
+    /// is drawn as it was.
+    pub fn set_ligatures(&mut self, ligatures: bool) {
+        // The ligatures are read now, so that measuring text does not change the font
+        if ligatures && let Some(g) = &self.gsub {
+            g.read();
+        }
+        self.ligatures = ligatures;
+    }
+
+    /// The ligatures of the font, when they are on and it has some, from
+    /// its GSUB table
+    #[inline]
+    pub(crate) fn ligatures_read(&self) -> Option<&Ligatures> {
+        if !self.ligatures {
+            return None;
+        }
+        self.gsub.as_ref().map(GsubCache::read).filter(|l| !l.is_empty())
+    }
+
+    /// The font's ligatures are on, and it has some
+    #[inline]
+    pub fn ligates(&self) -> bool {
+        self.ligatures_read().is_some()
+    }
+
+    /// string_width of the font sums whole font units, so that a width can
+    /// be made of runs: a font with no ligatures, which a run joined to
+    /// another could make
+    #[inline]
+    pub fn measures_by_runs(&self) -> bool {
+        !self.ligates()
+    }
+
     #[inline]
     pub fn glyph_kerning(&self, first: i64, second: i64) -> i64 {
-        self.kerning().map_or(0, |k| k.glyph_pair(first, second))
+        let Some(k) = self.kerning() else { return 0 };
+        if self.ligatures
+            && let Some(g) = &self.gsub
+        {
+            // A ligature's glyph has no character of its own, and is kerned
+            // as the letters it is drawn for are
+            let l = g.read();
+            if l.is_ligature(first) || l.is_ligature(second) {
+                if (k.is_kernable(first) || l.is_ligature(first)) && (k.is_kernable(second) || l.is_ligature(second)) {
+                    return k.pair(first, second);
+                }
+                return 0;
+            }
+        }
+        k.glyph_pair(first, second)
     }
 
     /// The glyph the character is drawn with, and whether it is drawn at all
@@ -411,6 +496,10 @@ impl Font {
         if text.is_empty() {
             return 0.0;
         }
+        if let Some(glyphs) = self.ligated_runes(text) {
+            let width = f(self.ligated_advance(&glyphs) as f64);
+            return f(f(width * font_size) / self.units_per_em);
+        }
         let r = self.run(text);
         let exact = self.run_width(r, font_size);
         if exact != -1.0 {
@@ -424,6 +513,59 @@ impl Font {
             width = f(width + r.kerning as f64);
         }
         f(f(width * font_size) / self.units_per_em)
+    }
+
+    /// GetFitChars: how many characters of the start of the text fit the
+    /// width, at the font's size, kerned as string_width measures them. A
+    /// ligature fits whole or not at all, with the characters not drawn
+    /// after it
+    pub fn get_fit_chars(&self, text: &[u32], width: f64) -> usize {
+        // Text of no size has no width, and all of it fits in any width
+        if self.size <= 0.0 {
+            return if width < 0.0 { 0 } else { text.len() };
+        }
+        let mut w = f(f(width * self.units_per_em) / self.size);
+        let kerned = self.kerns();
+        if let Some(glyphs) = self.ligated_runes(text) {
+            // In no room, nothing fits, as without ligatures
+            if w < 0.0 {
+                return 0;
+            }
+            for (i, g) in glyphs.iter().enumerate() {
+                let mut advance = self.glyph_advance(g.gid);
+                if i > 0 && kerned {
+                    advance += self.glyph_kerning(glyphs[i - 1].gid, g.gid);
+                }
+                w = f(w - advance as f64);
+                if w < 0.0 {
+                    return g.start;
+                }
+            }
+            return text.len();
+        }
+        let mut previous = -1;
+        let mut i = 0;
+        while i < text.len() {
+            let mut advance = self.advance_width_of(text[i]);
+            // A character fits with its kerning with the one drawn before
+            // it, as string_width measures it: a pair kerned wider takes its
+            // room only when its second character is there
+            if kerned {
+                let (gid, drawn) = self.drawn_glyph(text[i]);
+                if drawn {
+                    if previous >= 0 {
+                        advance += self.glyph_kerning(previous, gid);
+                    }
+                    previous = gid;
+                }
+            }
+            w = f(w - advance as f64);
+            if w < 0.0 {
+                break;
+            }
+            i += 1;
+        }
+        i
     }
 
     pub fn run(&self, text: &[u32]) -> TextRun {

@@ -48,6 +48,7 @@ pub mod icc_profile;
 pub mod image;
 pub mod inflate;
 pub mod kerning;
+pub mod ligature;
 pub mod limits;
 pub mod line_breaking;
 pub mod markdown;

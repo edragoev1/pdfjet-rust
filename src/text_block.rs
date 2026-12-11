@@ -109,7 +109,10 @@ impl TextBlock {
         let string_width = |t: &[u32]| string_width_fb(fonts, self.font, self.fallback_font, size, size, t);
         let runs = Runs { font, size };
         let usable = |_: &[u32]| true;
-        let mut lines = text_block_lines(&self.text, self.text_area_width(), &string_width, Some((&runs, &usable)));
+        // Measured by runs unless the font draws ligatures, which a run
+        // joined to another could make
+        let runs_of = font.measures_by_runs().then_some((&runs, &usable as &dyn Fn(&[u32]) -> bool));
+        let mut lines = text_block_lines(&self.text, self.text_area_width(), &string_width, runs_of);
         let mut block_height = f(f(lines.len() as f64 * leading) + f(2.0 * self.padding));
         let y_text = f(self.y + self.padding);
         if self.height > 0.0 {

@@ -1,8 +1,8 @@
 #![no_main]
 
 //! The bytes as an OpenType or TrueType font read by OpenTypeFont::new, and
-//! its CFF table, found by the table directory, subset by
-//! cff_subset::subset_cff.
+//! the ligatures of its GSUB table, ligature::Ligatures::read; and its CFF
+//! table, found by the table directory, subset by cff_subset::subset_cff.
 
 use libfuzzer_sys::fuzz_target;
 
@@ -21,7 +21,12 @@ fn cff_of(font: &[u8]) -> Option<&[u8]> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let _ = pdfjet::otf::OpenTypeFont::new(data);
+    if let Ok(otf) = pdfjet::otf::OpenTypeFont::new(data)
+        && let Some(gsub) = otf.gsub
+    {
+        let ligatures = pdfjet::ligature::Ligatures::read(data, gsub.offset, gsub.length, otf.num_glyphs);
+        let _ = ligatures.is_ligature(1);
+    }
     let cff = cff_of(data).unwrap_or(data);
     let _ = pdfjet::cff_subset::subset_cff(cff, None);
     let used: Vec<u8> = (0..64u8).map(|i| u8::from(i % 3 != 1)).collect();

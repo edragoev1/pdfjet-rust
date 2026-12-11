@@ -222,6 +222,19 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 - **`title` and `language` are required.** A screen reader reads the title
   first and speaks the text in the language, a tag such as `"en-US"`,
   `"fr-CA"` or `"he"`.
+- **`ligatures`:** `true` draws the standard ligatures of every font, fi,
+  fl, ffi and the others its designer drew, as one glyph each; they are
+  copied and searched as their letters. Off unless asked for. Latin, Greek
+  and Cyrillic text is drawn with them, other scripts as they were.
+
+  ```ts
+  const bytes = await pdf({
+    title: "Office hours",
+    language: "en-US",
+    ligatures: true,
+    content: [{ paragraph: "The office is open five days a week: the first floor, the fifth door." }],
+  });
+  ```
 - **`page`:** `Letter` (the default), `Legal`, `Tabloid`, `A3`, `A4` or
   `A5`, `portrait` or `landscape`; margins in points, top, right, bottom,
   left (72 points to the inch). A page break may change the size or

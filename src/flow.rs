@@ -2709,8 +2709,8 @@ pub type ExtensionFn =
     fn(doc: &Value, pdf: &mut Pdf, files: &HashMap<String, Vec<u8>>, foot: Option<&Foot>) -> Result<(), String>;
 
 /// The top-level keys of the document the core draws
-const CORE_KEYS: [&str; 9] =
-    ["$schema", "title", "language", "page", "styles", "header", "footer", "content", "attachments"];
+const CORE_KEYS: [&str; 10] =
+    ["$schema", "title", "language", "ligatures", "page", "styles", "header", "footer", "content", "attachments"];
 
 /// The elements of PDFjet Pro, for the words that refuse them without it
 /// A table's columns, given for some of its columns only
@@ -2914,6 +2914,12 @@ pub fn write_json_with(
         }
         Some(_) => return Err("page.margins: four points, top, right, bottom, left".into()),
         None => [54.0; 4],
+    };
+    // The standard ligatures, fi, fl, ffi, of every font: off unless asked for
+    options.ligatures = match doc.get("ligatures") {
+        None => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err("ligatures: true or false".into()),
     };
     options.compliance = Compliance::PdfA3aUa1;
     let low_memory = options.low_memory_images;

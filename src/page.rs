@@ -5,6 +5,7 @@
 use crate::characters::{is_control, is_ignorable, is_right_to_left};
 use crate::fastfloat::{NOT_WRITABLE, append_precise, format_float32, is_writable, push_float32};
 use crate::font::{Font, FontId, PLAIN_END, f, font_of, letter_of_isolated_form, letters_of};
+use crate::ligature::LigatedGlyph;
 use crate::otf::is_mark;
 use crate::pdf::{AnnotId, Annotation, Core, ElemId, Heading, StructElement, hex_of};
 use crate::strings::{fields, trim_space};
@@ -821,6 +822,10 @@ impl PageRef<'_> {
         if text.len() > MAX_PDFA_STRING_GLYPHS {
             self.core.fail("A text of more than 16383 characters is a string longer than PDF/A allows, 32767 bytes: draw it as several lines.");
         }
+        if let Some(glyphs) = font.ligated_runes(text) {
+            self.append_ligated_glyphs(fid, text, &glyphs);
+            return;
+        }
         if !needs_shaping(font, text) && self.append_plain_glyphs(fid, text) {
             return;
         }
@@ -910,6 +915,30 @@ impl PageRef<'_> {
                 k = j + 1;
             }
             i = end;
+        }
+    }
+
+    /// The glyphs of text that needs no shaping, with its ligatures. A glyph
+    /// copied as another text, a ligature's or a character's, is drawn in a
+    /// span with its own text as its actual text
+    fn append_ligated_glyphs(&mut self, fid: FontId, runes: &[u32], glyphs: &[LigatedGlyph]) {
+        let font = &self.fonts[fid];
+        for g in glyphs {
+            let (another, text) = if g.end - g.start == 1 {
+                let c = runes[g.start];
+                let another = font.record_char_drawn_as_another(c, g.gid);
+                (another, if another { text_of(c) } else { String::new() })
+            } else {
+                let text: String = runes[g.start..g.end].iter().map(|&c| char_string(c)).collect();
+                (font.program.borrow_mut().use_ligature(g.gid, &text), text)
+            };
+            if !another {
+                self.append_glyph(fid, g.gid);
+                continue;
+            }
+            self.s(&format!("> Tj\n/Span <</ActualText <{}>>> BDC\n<", to_utf16_hex(&text)));
+            self.append_glyph(fid, g.gid);
+            self.s("> Tj\nEMC\n<");
         }
     }
 
@@ -1448,7 +1477,7 @@ fn to_hundredths(input: f64) -> i64 {
     if value < 0.0 { -h } else { h }
 }
 
-fn needs_shaping(font: &Font, text: &[u32]) -> bool {
+pub(crate) fn needs_shaping(font: &Font, text: &[u32]) -> bool {
     for &c in text {
         if (0x20..PLAIN_END).contains(&c) && font.plain_gid[(c - 0x20) as usize] != 0 {
             continue;

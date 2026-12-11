@@ -9,13 +9,13 @@ panic in the WebAssembly of @pdfjet/core is a trap.
 |---|---|
 | `document` | the JSON of a document, `flow::write_json`, with the image `logo` |
 | `image_png`, `image_jpeg`, `image_svg` | the image of a document of one image (the same target; the seeds differ) |
-| `font` | the user's font (its regular and bold face) of a document of a heading and a paragraph |
+| `font` | the user's font (its regular and bold face) of a document of a heading and paragraphs, with `ligatures` on for half of the inputs |
 | `markdown` | (lossy UTF-8) the markdown element of a document |
 | `request` | a request of the engine's own format, `request::write_request`, with every face of fonts/ |
 | `pdf_reader` | a PDF, `pdf_reader::read_pdf`, each stream decoded |
 | `xml` | XML, `xml_parser::parse_xml` |
 | `decompressor` | the data of a filter of a PDF stream, the first byte picking the filter and the predictor |
-| `otf` | a font, `OpenTypeFont::new`, and its CFF table (or the bytes) subset, `cff_subset::subset_cff` |
+| `otf` | a font, `OpenTypeFont::new`, the ligatures of its GSUB table, `ligature::Ligatures::read`, and its CFF table (or the bytes) subset, `cff_subset::subset_cff` |
 | `varfont` | a variable font, `varfont::VariableFont::new`, and its instances at the least, default and greatest values of its axes, each read back by `OpenTypeFont::new` |
 | `image_size` | an image measured before a request is drawn: its kind, a PNG's pixels, an SVG's cost |
 | `svg_path` | (lossy UTF-8) the `d` of an SVG path |

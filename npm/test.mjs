@@ -242,6 +242,44 @@ const sansVariable = fs.readFileSync(path.join(testFonts, "SourceSans3VF/SourceS
     }
 }
 
+// 2e. Ligatures, on for the document: "office" drawn with the fi of Plex
+// Sans, a glyph fewer than without (the line ends in a space's glyph), and
+// copied back as "office"; veraPDF
+{
+    const glyphs = (file) => {
+        execFileSync("qpdf", ["--qdf", "--object-streams=disable", file, `${file}.qdf`]);
+        const qdf = fs.readFileSync(`${file}.qdf`, "latin1");
+        let n = 0;
+        for (const [, text] of qdf.matchAll(/\nBT\n([\s\S]*?)\nET\n/g)) {
+            for (const [, hex] of text.matchAll(/<([0-9A-Fa-f]*)>/g)) n += hex.length / 4;
+        }
+        return n;
+    };
+    const d = (ligatures) => ({
+        title: "Ligatures", language: "en-US", ...(ligatures === undefined ? {} : { ligatures }),
+        content: [{ paragraph: "office" }],
+    });
+    const counts = {};
+    for (const ligatures of [undefined, false, true]) {
+        const file = path.join(work, `ligatures-${ligatures}.pdf`);
+        fs.writeFileSync(file, await pdf(d(ligatures)));
+        counts[ligatures] = glyphs(file);
+        const text = execFileSync("pdftotext", [file, "-"], { encoding: "utf8" }).trim();
+        text === "office"
+            ? pass(`ligatures ${ligatures}: copied as "office"`)
+            : fail(`ligatures ${ligatures}`, `copied as ${JSON.stringify(text)}`);
+        if (ligatures) verapdf("ligatures", file);
+    }
+    counts[undefined] === counts[false] && counts[true] === counts[false] - 1
+        ? pass("ligatures: off by default, and office a glyph fewer with the fi")
+        : fail("ligatures", `glyphs: ${JSON.stringify(counts)}`);
+    const built = new DocumentBuilder({ title: "Ligatures", language: "en-US", ligatures: true }).paragraph("office");
+    const file = path.join(work, "ligatures-builder.pdf");
+    fs.writeFileSync(file, await built.pdf());
+    const n = glyphs(file);
+    n === counts[true] ? pass("ligatures: on through the DocumentBuilder") : fail("ligatures builder", `${n} glyphs`);
+}
+
 // 3. Refused, each in its words
 async function refused(name, document, options, words) {
     try {
@@ -271,6 +309,8 @@ await refused("variable-not-variable", doc, { fonts: { myserif: { variable: seri
     execFileSync("pdfdetach", ["-save", "1", "-o", `${file}.csv`, file]);
     Buffer.compare(fs.readFileSync(`${file}.csv`), Buffer.from(csv)) === 0 ? pass("attached: the file read back whole") : fail("attached", "not the same bytes");
 }
+await refused("ligatures-not-boolean",
+    { title: "t", language: "en", ligatures: "yes", content: [{ paragraph: "x" }] }, {}, "ligatures: true or false");
 await refused("needs-shaping", { title: "t", language: "hi", content: [{ paragraph: "हिन्दी में पाठ" }] }, {}, "needs shaping");
 // The third trial's mistakes (7 December 2026), each told what to write
 await refused("content-an-object", { title: "t", language: "en", content: { paragraph: "x" } }, {},

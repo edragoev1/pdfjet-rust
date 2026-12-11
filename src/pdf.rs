@@ -520,6 +520,8 @@ pub struct Pdf {
     uuid: String,
     pub compression: bool,
     compliance: Compliance,
+    /// The standard ligatures turned on for each font added
+    ligatures: bool,
     annot_elements: Vec<ElemId>,
     uri_actions: HashMap<String, i64>,
     document_kids: Vec<i64>,
@@ -541,6 +543,9 @@ pub struct PdfOptions {
     pub compliance: Compliance,
     /// Of the drawing: PNGs read a row at a time, never whole (image.rs)
     pub low_memory_images: bool,
+    /// The standard ligatures, fi, fl, ffi, of every font added drawn
+    /// (Font::set_ligatures): the document's "ligatures"
+    pub ligatures: bool,
 }
 
 impl Default for PdfOptions {
@@ -551,6 +556,7 @@ impl Default for PdfOptions {
             compression: true,
             compliance: Compliance::PdfA3aUa1,
             low_memory_images: false,
+            ligatures: false,
         }
     }
 }
@@ -601,6 +607,7 @@ impl Pdf {
             uuid,
             compression: options.compression,
             compliance: options.compliance,
+            ligatures: options.ligatures,
             annot_elements: Vec::new(),
             uri_actions: HashMap::new(),
             document_kids: Vec::new(),
@@ -635,7 +642,10 @@ impl Pdf {
     /// NewFont: the font read and numbered, its id
     pub fn add_font(&mut self, bytes: std::sync::Arc<[u8]>) -> Result<FontId, String> {
         let n = self.core.obj_number() + 1;
-        let font = Font::new(&self.fonts, bytes, n)?;
+        let mut font = Font::new(&self.fonts, bytes, n)?;
+        if self.ligatures {
+            font.set_ligatures(true);
+        }
         let reserved = self.core.reserve_obj_number();
         debug_assert_eq!(reserved, n);
         self.fonts.push(font);

@@ -188,6 +188,8 @@ pub struct OpenTypeFont {
     pub advance_width: Vec<u16>,
     pub unicode_to_gid: GlyphMap,
     pub gpos: Option<FontTable>,
+    /// Read when the ligatures are turned on
+    pub gsub: Option<FontTable>,
     pub cff: bool,
     pub cff_off: usize,
     pub cff_len: usize,
@@ -274,6 +276,7 @@ impl OpenTypeFont {
                     o.cff_len = table.length as usize;
                 }
                 b"GPOS" => o.gpos = Some(table),
+                b"GSUB" => o.gsub = Some(table),
                 b"maxp" => o.num_glyphs = table_u16(buf, table, 4).0 as i64,
                 b"cmap" => cmap = Some(table),
                 _ => {}

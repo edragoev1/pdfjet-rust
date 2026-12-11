@@ -1,6 +1,7 @@
 //! A request, as the engine answers it: a
 //! document, {title, language, document}, checked against the limits and
-//! drawn; or a table, {title, language, table}, drawn by BigTable.
+//! drawn; or a table, {title, language, table}, drawn by BigTable. Either
+//! with "ligatures": true draws the standard ligatures of its fonts.
 
 use crate::draw::{FontLoader, write_document};
 use crate::limits::{check_document, check_image_limits, check_layout_bytes};
@@ -12,9 +13,14 @@ pub fn write_request(
     data: &[u8],
     fonts: FontLoader,
     has_font: &dyn Fn(&str) -> bool,
-    options: PdfOptions,
+    mut options: PdfOptions,
 ) -> Result<crate::pdf::Pieces, String> {
     let mut request: Value = serde_json::from_slice(data).map_err(|_| "The request is not JSON.".to_string())?;
+    options.ligatures = match request.get("ligatures") {
+        None => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err("ligatures: true or false".into()),
+    };
     if let Some(table) = request.get("table").filter(|t| !t.is_null()) {
         return crate::big_table::write_table_request(data, &request, table, fonts, options);
     }

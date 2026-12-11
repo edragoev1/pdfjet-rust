@@ -904,7 +904,7 @@ fn wrap(text: &[u32], fonts: &[Font], m: Measure, w: f64) -> Vec<Vec<u32>> {
     // line measured again for each word, which made a field cost about the
     // square of its words (9.2.3), as text blocks measure their lines
     let font = &fonts[m.font];
-    let by_runs = m.fallback.is_none();
+    let by_runs = m.fallback.is_none() && font.measures_by_runs();
     let space = font.run(&[0x20]);
     let mut line_run = font.run(&[]);
     let run_width = |r, text: &[u32]| {
