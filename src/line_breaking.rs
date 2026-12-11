@@ -522,16 +522,64 @@ fn split_runes(text: &[u32], sep: u32) -> Vec<Vec<u32>> {
 /// The words of the text, at its spaces and tabs; and, in text that is not
 /// Chinese or Japanese, at U+3000 IDEOGRAPHIC SPACE too, which some Korean
 /// input methods type between words: a space there, as U+0020 is. Chinese
-/// and Japanese keep it, as wide as a character, as in a name: 山田　太郎
+/// and Japanese keep it, as wide as a character, as in a name: in such text,
+/// and between two Chinese or Japanese characters in other text, as in a
+/// Japanese name in an English sentence
 pub fn split_on_whitespace(text: &[u32]) -> Vec<Vec<u32>> {
-    let ideographic = !is_cjk(text);
-    text.split(|&c| c == 0x20 || (0x09..=0x0d).contains(&c) || (ideographic && c == IDEOGRAPHIC_SPACE))
-        .filter(|w| !w.is_empty())
-        .map(|w| w.to_vec())
-        .collect()
+    if !text.contains(&IDEOGRAPHIC_SPACE) || is_cjk(text) {
+        return text.split(|&c| is_ascii_whitespace(c)).filter(|w| !w.is_empty()).map(|w| w.to_vec()).collect();
+    }
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None; // Where the word being read starts
+    let mut i = 0;
+    while i < text.len() {
+        let c = text[i];
+        let mut end = i + 1;
+        if c == IDEOGRAPHIC_SPACE {
+            // The whole run of them, decided once: a run kept in a word is
+            // between two Chinese or Japanese characters
+            while end < text.len() && text[end] == IDEOGRAPHIC_SPACE {
+                end += 1;
+            }
+            let before = i.checked_sub(1).map(|k| text[k]);
+            let after = text.get(end).copied();
+            if start.is_some()
+                && before.is_some_and(is_chinese_or_japanese)
+                && after.is_some_and(is_chinese_or_japanese)
+            {
+                i = end;
+                continue;
+            }
+        }
+        if is_word_break(c) {
+            if let Some(s) = start.take() {
+                words.push(text[s..i].to_vec());
+            }
+        } else if start.is_none() {
+            start = Some(i);
+        }
+        i = end;
+    }
+    if let Some(s) = start {
+        words.push(text[s..].to_vec());
+    }
+    words
 }
 
-const IDEOGRAPHIC_SPACE: u32 = 0x3000;
+fn is_ascii_whitespace(c: u32) -> bool {
+    c == 0x20 || (0x09..=0x0d).contains(&c)
+}
+
+/// The character at the start or the end of a text line that is not Chinese
+/// or Japanese ends its words there: ASCII whitespace, or U+3000 IDEOGRAPHIC
+/// SPACE, at which split_on_whitespace splits such text unless it is between
+/// two Chinese or Japanese characters, and at an end of the text line it has
+/// no character on one side
+pub fn is_word_break(c: u32) -> bool {
+    is_ascii_whitespace(c) || c == IDEOGRAPHIC_SPACE
+}
+
+pub const IDEOGRAPHIC_SPACE: u32 = 0x3000;
 
 /// Without the characters up to the space at both ends, as String.trim
 pub fn trim_space(text: &[u32]) -> &[u32] {
@@ -679,17 +727,21 @@ pub fn is_cjk_chars(text: impl Iterator<Item = u32>) -> bool {
     let (mut cjk, mut count) = (0usize, 0usize);
     for ch in text {
         count += 1;
-        if (0x4e00..=0x9fff).contains(&ch)
-            || (0x3400..=0x4dbf).contains(&ch)
-            || (0xf900..=0xfaff).contains(&ch)
-            || (0x20000..=0x3ffff).contains(&ch)
-            || (0x3040..=0x309f).contains(&ch)
-            || (0x30a0..=0x30ff).contains(&ch)
-        {
+        if is_chinese_or_japanese(ch) {
             cjk += 1;
         }
     }
     cjk > count / 2
+}
+
+/// A character is_cjk counts: a Han ideograph, or Hiragana or Katakana
+pub fn is_chinese_or_japanese(ch: u32) -> bool {
+    (0x4e00..=0x9fff).contains(&ch)
+        || (0x3400..=0x4dbf).contains(&ch)
+        || (0xf900..=0xfaff).contains(&ch)
+        || (0x20000..=0x3ffff).contains(&ch)
+        || (0x3040..=0x309f).contains(&ch)
+        || (0x30a0..=0x30ff).contains(&ch)
 }
 
 const NOT_AT_LINE_START: &str = ")]},.:;!?、。，．・：；？！゛゜ヽヾゝゞ々〻ー‐゠–〜～）］｝」』】〕〉》〙〗〟’”｠»ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶㇰㇱㇲㇳㇴㇵㇶㇷㇸㇹㇺㇻㇼㇽㇾㇿ";
@@ -821,6 +873,30 @@ mod tests {
         }
         let name: Vec<u32> = "山田\u{3000}太郎".chars().map(|c| c as u32).collect();
         assert_eq!(split_on_whitespace(&name), vec![name.clone()], "a Japanese name is split");
+    }
+
+    // A Chinese or Japanese name in text that is mostly Latin keeps the U+3000
+    // between its two parts, which is drawn as wide as a character; Korean in
+    // such text still splits at it, as at a space
+    #[test]
+    fn a_japanese_name_in_latin_text_keeps_its_ideographic_space() {
+        let runes = |s: &str| -> Vec<u32> { s.chars().map(|c| c as u32).collect() };
+        let words = |s: &str| -> Vec<Vec<u32>> { s.split('|').map(runes).collect() };
+        let cases = [
+            (
+                "Mr. \u{5c71}\u{7530}\u{3000}\u{592a}\u{90ce} and \u{ae40}\u{3000}\u{bbfc}\u{c900} met at\u{3000}noon.",
+                "Mr.|\u{5c71}\u{7530}\u{3000}\u{592a}\u{90ce}|and|\u{ae40}|\u{bbfc}\u{c900}|met|at|noon.",
+            ),
+            // Two of them between the parts of the name stay too; one at the
+            // end of the name, with no character after it, is a space
+            (
+                "Mr. \u{5c71}\u{7530}\u{3000}\u{3000}\u{592a}\u{90ce}\u{3000} called.",
+                "Mr.|\u{5c71}\u{7530}\u{3000}\u{3000}\u{592a}\u{90ce}|called.",
+            ),
+        ];
+        for (text, want) in cases {
+            assert_eq!(split_on_whitespace(&runes(text)), words(want), "{text:?}");
+        }
     }
 
     // A right to left word in a block with no room for text, a padding of half

@@ -4,7 +4,7 @@
 //! where the frame drew it.
 
 use crate::font::{Font, f, string_width_fb};
-use crate::line_breaking::is_cjk_chars;
+use crate::line_breaking::{IDEOGRAPHIC_SPACE, is_cjk_chars, is_word_break};
 use crate::text_line::TextLine;
 
 /// isCJK of the characters of the text, iterated, not collected
@@ -42,10 +42,6 @@ impl Default for Paragraph {
     fn default() -> Self {
         Paragraph::new()
     }
-}
-
-fn is_ascii_whitespace(r: u32) -> bool {
-    r == 0x20 || (0x09..=0x0d).contains(&r)
 }
 
 impl Paragraph {
@@ -96,7 +92,7 @@ impl Paragraph {
     }
 
     /// joinsPrevious: the line is joined to the one before it, neither of
-    /// their texts at the joint a space, nor either CJK
+    /// their texts at the joint a space or a U+3000, nor either CJK
     pub fn joins_previous(&self, index: usize) -> bool {
         if index == 0 || index >= self.lines.len() || index >= self.joined.len() || !self.joined[index] {
             return false;
@@ -108,7 +104,10 @@ impl Paragraph {
         }
         let first = text.chars().next().map_or(0, |c| c as u32);
         let last = before.chars().next_back().map_or(0, |c| c as u32);
-        !is_ascii_whitespace(first) && !is_ascii_whitespace(last) && !is_cjk_text(text) && !is_cjk_text(before)
+        // A space, or a U+3000 IDEOGRAPHIC SPACE, at which the words of text
+        // that is not Chinese or Japanese split, keeps them apart, as 9.2.3
+        // kept them apart when the U+3000 was still in the word before
+        !is_word_break(first) && !is_word_break(last) && !is_cjk_text(text) && !is_cjk_text(before)
     }
 
     /// spaceMovesToNext: the space after the line is drawn at the start of
@@ -121,8 +120,11 @@ impl Paragraph {
         }
         let line = &self.lines[index];
         let next = &self.lines[index + 1];
+        // A next text line of only spaces and U+3000 has no word: it splits
+        // into none, as U+3000 alone is not Chinese or Japanese text
+        let no_word = next.text.trim_matches(|c: char| c <= ' ' || c as u32 == IDEOGRAPHIC_SPACE).is_empty();
         if line.text.is_empty()
-            || trim_space_text(&next.text).is_empty()
+            || no_word
             || is_cjk_text(&line.text)
             || is_cjk_text(&next.text)
             || next.underline
