@@ -109,8 +109,12 @@ impl TextBlock {
         let string_width = |t: &[u32]| string_width_fb(fonts, self.font, self.fallback_font, size, size, t);
         let runs = Runs { font, size };
         // Words joined at a zero width space, with no space between them, may
-        // make a ligature of the end of one and the start of the next
-        let usable = |paragraph: &[u32]| !(font.ligates() && paragraph.contains(&0x200b));
+        // make a ligature of the end of one and the start of the next; and a
+        // line that needs shaping, a mark or a joiner anywhere in it, is drawn
+        // with no ligatures, though a word of it alone would have them
+        let usable = |paragraph: &[u32]| {
+            !(font.ligates() && (paragraph.contains(&0x200b) || crate::page::needs_shaping(font, paragraph)))
+        };
         // Measured by runs unless a ligature of the font takes in the space,
         // which a run joined to another could make
         let runs_of = font.measures_by_runs().then_some((&runs, &usable as &dyn Fn(&[u32]) -> bool));

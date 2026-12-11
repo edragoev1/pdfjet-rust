@@ -904,7 +904,10 @@ fn wrap(text: &[u32], fonts: &[Font], m: Measure, w: f64) -> Vec<Vec<u32>> {
     // line measured again for each word, which made a field cost about the
     // square of its words (9.2.3), as text blocks measure their lines
     let font = &fonts[m.font];
-    let by_runs = m.fallback.is_none() && font.measures_by_runs();
+    // A field that needs shaping, a mark or a joiner anywhere in it, is drawn
+    // with no ligatures, though a word of it alone would have them
+    let by_runs =
+        m.fallback.is_none() && font.measures_by_runs() && !(font.ligates() && crate::page::needs_shaping(font, text));
     let space = font.run(&[0x20]);
     let mut line_run = font.run(&[]);
     let run_width = |r, text: &[u32]| {
@@ -1135,7 +1138,8 @@ mod tests {
         use crate::text_block::TextBlock;
         let pieces = [
             "office", "ff", "fi", "fl", "ffi", "ffl", "ft", "fj", "AV", "To", "Wa", "y.", "f", "i", "word", "Ünïcödé",
-            "Ж", "€12.50", "a", "W", "—", "\u{ad}fi", "f\u{ad}f", "supercalifragilistic", "", "f\u{200b}i",
+            "Ж", "€12.50", "a", "W", "—", "\u{ad}fi", "f\u{ad}f", "supercalifragilistic", "", "e\u{301}", "f\u{200c}i",
+            "f\u{200b}i",
         ];
         let mut state: u64 = 925;
         let mut next = |n: usize| {
