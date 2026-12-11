@@ -221,7 +221,7 @@ impl Cell {
         self.width_of(fonts, &self.text)
     }
 
-    fn width_of(&self, fonts: &[Font], text: &[u32]) -> f64 {
+    pub(crate) fn width_of(&self, fonts: &[Font], text: &[u32]) -> f64 {
         string_width_fb(fonts, self.font, self.fallback_font, self.font_size, self.font_size, text)
     }
 

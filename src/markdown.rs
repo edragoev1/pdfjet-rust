@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 
 use crate::font::{Font, FontId, f, runes_of};
-use crate::line_breaking::saturating_int;
+use crate::line_breaking::{saturating_int, split_on_whitespace};
 use crate::markdown_parser::{
     MAX_TABLE_CELLS, MAX_TABLE_COLUMNS, MarkdownBlock, MarkdownKind, MarkdownParser, MarkdownTask, table_cells,
 };
@@ -857,11 +857,24 @@ impl Markdown {
                     .collect()
             })
             .collect();
+        // The width of the longest word of each column, with its padding
+        let columns = rows.first().map_or(0, |row| row.len());
+        let mut longest = vec![0.0; columns];
+        for row in &rows {
+            for (i, cell) in row.iter().enumerate().take(columns) {
+                let padding = f(cell.padding(Side::Left) + cell.padding(Side::Right));
+                for word in split_on_whitespace(&cell.text) {
+                    longest[i] = f64::max(longest[i], f(cell.width_of(fonts, &word) + padding));
+                }
+            }
+        }
         let mut table = Table::new(rows);
         table.set_header_row_style(fonts, self.bold.id, 0x000000, TABLE_HEADER_BACKGROUND);
         table.set_cell_border_color(0xc8ccd2);
         table.auto_adjust_column_widths(fonts);
-        if self.full_width_tables || table.get_width() > width {
+        if table.get_width() > width {
+            shrink_columns(&mut table, &longest, width);
+        } else if self.full_width_tables {
             table.fit_to_width(width);
         }
         table
@@ -1056,5 +1069,66 @@ fn read_svg_with_text(data: &[u8]) -> Result<SvgImage, String> {
 fn draw_svg_with_text(p: &mut PageRef, svg: &SvgImage, alt: &str, language: &str, regular: FontId, bold: FontId) {
     if let Err(e) = crate::svg::draw_svg_on(p, svg, alt, language, Some(regular), Some(bold)) {
         p.core.fail(&e);
+    }
+}
+
+/// shrinkColumns: a table wider than the width made as wide as it, each
+/// column keeping the width of its longest word and giving up a share of the
+/// rest of its width by how much of it it has. The columns were all narrowed
+/// by the same share, and a column of short text, as a number or a time,
+/// beside one of long text was narrowed below its words, one letter a line
+/// (the PDF of a script, 11 December 2026). When the longest words take more
+/// than the width, the columns are narrowed by the same share, as they were
+fn shrink_columns(table: &mut Table, longest: &[f64], width: f64) {
+    let columns = longest.len();
+    let natural: Vec<f64> = (0..columns).map(|i| table.get_column_width(i)).collect();
+    let least: Vec<f64> = (0..columns).map(|i| f64::min(longest[i], natural[i])).collect();
+    let (mut natural_sum, mut least_sum) = (0.0, 0.0);
+    for i in 0..columns {
+        natural_sum = f(natural_sum + natural[i]);
+        least_sum = f(least_sum + least[i]);
+    }
+    if least_sum >= width {
+        table.fit_to_width(width);
+        return;
+    }
+    let room = f(width - least_sum);
+    let stretch = f(natural_sum - least_sum);
+    for i in 0..columns {
+        table.set_column_width(i, f(least[i] + f(f(f(natural[i] - least[i]) * room) / stretch)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A table of three columns of the widths given, each of one cell
+    fn table_of(widths: &[f64]) -> Table {
+        let mut table = Table::new(vec![widths.iter().map(|_| Cell::new(0, 10.0, runes_of("x"))).collect()]);
+        for (i, &w) in widths.iter().enumerate() {
+            table.set_column_width(i, w);
+        }
+        table
+    }
+
+    /// Each column keeps its longest word, and the columns of long text give
+    /// up the rest by how much of it they have: 20 of 20, 35 of 40 and 120 of
+    /// 600 kept, and the 293 left of the 468 shared 5 to 480. When the longest
+    /// words take more than the width, each column is narrowed by the same
+    /// share, as before
+    #[test]
+    fn a_narrow_column_of_a_wide_table_keeps_its_words() {
+        let mut table = table_of(&[20.0, 40.0, 600.0]);
+        shrink_columns(&mut table, &[20.0, 35.0, 120.0], 468.0);
+        let widths: Vec<f64> = (0..3).map(|i| table.get_column_width(i)).collect();
+        let want = [20.0, 35.0 + 5.0 * 293.0 / 485.0, 120.0 + 480.0 * 293.0 / 485.0];
+        for i in 0..3 {
+            assert!((widths[i] - want[i]).abs() < 0.001, "column {i}: {} not {}", widths[i], want[i]);
+        }
+        let mut table = table_of(&[100.0, 300.0]);
+        shrink_columns(&mut table, &[90.0, 250.0], 200.0);
+        assert!((table.get_column_width(0) - 50.0).abs() < 0.001, "{}", table.get_column_width(0));
+        assert!((table.get_column_width(1) - 150.0).abs() < 0.001, "{}", table.get_column_width(1));
     }
 }
