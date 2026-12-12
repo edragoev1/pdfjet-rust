@@ -476,8 +476,10 @@ impl<'a> Flow<'a> {
             let font = &pdf.fonts[line.font];
             f(f(lh * line.font_size) / f(font.get_body_height(line.font_size) + font.get_line_gap(line.font_size)))
         });
-        let first = paragraph.lines.iter().map(|l| pdf.fonts[l.font].get_body_height(l.font_size)).fold(0.0, f64::max);
         if may_break {
+            // The first row as the frame places it, on the line of its grid
+            // that has room for its larger text
+            let first = TextFrame::first_row_height(&pdf.fonts, vec![paragraph.clone()], width, spacing);
             self.ensure(first);
         }
         let mut frame = TextFrame::new(vec![paragraph]);

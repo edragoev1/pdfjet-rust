@@ -566,7 +566,7 @@ pub fn split_on_whitespace(text: &[u32]) -> Vec<Vec<u32>> {
     words
 }
 
-fn is_ascii_whitespace(c: u32) -> bool {
+pub(crate) fn is_ascii_whitespace(c: u32) -> bool {
     c == 0x20 || (0x09..=0x0d).contains(&c)
 }
 

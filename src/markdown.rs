@@ -527,7 +527,7 @@ impl Markdown {
         if paragraph.lines.is_empty() {
             return;
         }
-        let first = first_line_height(&pdf.fonts, &paragraph);
+        let first = TextFrame::first_row_height(&pdf.fonts, vec![paragraph.clone()], width, None);
         self.ensure(pdf, first);
         let mut frame = TextFrame::new(vec![paragraph]);
         frame.set_location(x, self.y);
@@ -1011,14 +1011,6 @@ impl Markdown {
         }
         images.get(&name).cloned()
     }
-}
-
-fn first_line_height(fonts: &[Font], paragraph: &Paragraph) -> f64 {
-    let mut height: f64 = 0.0;
-    for line in &paragraph.lines {
-        height = height.max(fonts[line.font].get_body_height(line.font_size));
-    }
-    height
 }
 
 fn leads_into_table(block: &MarkdownBlock, next: &MarkdownBlock) -> bool {

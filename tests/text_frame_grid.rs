@@ -108,3 +108,155 @@ fn a_paragraph_that_starts_with_code_is_one_line_below() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!((rows[1] - rows[0] - 2.0 * line).abs() < 0.01, "{rows:?}, a line {line}");
 }
+
+/// The PDF of pdf(), with Cascadia Mono for code.
+fn with_code(pdf: &mut Pdf) -> pdfjet::font::FontId {
+    let bytes: Arc<[u8]> =
+        std::fs::read(format!("{}/fonts/CascadiaMono/CascadiaMono-Regular.otf", env!("CARGO_MANIFEST_DIR")))
+            .unwrap()
+            .into();
+    pdf.add_font(bytes).unwrap()
+}
+
+/// Draws the frame at 10, 10 and returns the baselines of its rows, and the
+/// deepest descent of the text drawn on each.
+fn rows_of(pdf: &mut Pdf, frame: &mut TextFrame) -> Vec<(f64, f64)> {
+    let rows: Rc<RefCell<Vec<(f64, f64)>>> = Rc::default();
+    let into = rows.clone();
+    let descents: Vec<f64> = pdf.fonts.iter().map(|f| f.get_descent(1.0)).collect();
+    frame.set_listener(Some(Box::new(move |line, _, y, _| {
+        let descent = descents[line.font] * line.font_size;
+        let mut r = into.borrow_mut();
+        if r.last().map(|row| row.0) != Some(y) {
+            r.push((y, descent));
+        }
+        let last = r.len() - 1;
+        r[last].1 = r[last].1.max(descent);
+    })));
+    let mut pages = vec![Page::new(612.0, 792.0).unwrap()];
+    let mut p = detached(pdf, &mut pages, 0);
+    let fonts = p.fonts;
+    frame.set_location(10.0, 10.0);
+    frame.draw_on(fonts, Some(&mut p));
+    rows.borrow().clone()
+}
+
+fn step(pdf: &Pdf, font: pdfjet::font::FontId, size: f64) -> f64 {
+    let f = &pdf.fonts[font];
+    f.get_body_height(size) + f.get_line_gap(size)
+}
+
+/// The rows of a paragraph of mostly inline code are one line of its text
+/// apart: the code, at 0.9 of the size, counts for the text, which sets the
+/// grid (the review of 11 December 2026: two lines each).
+#[test]
+fn the_rows_of_mostly_code_are_one_line_apart() {
+    let (mut pdf, font) = pdf();
+    let code = with_code(&mut pdf);
+    let mut p = Paragraph::new();
+    p.add(TextLine::new(code, 10.8, "TextFrame.setParagraphGap(float) and TextFrame.setLineSpacing(float)"));
+    p.add_joined(TextLine::new(font, 12.0, " are two of the setters"));
+    let mut frame = TextFrame::new(vec![p]);
+    frame.set_width(120.0);
+    let rows = rows_of(&mut pdf, &mut frame);
+    let line = step(&pdf, font, 12.0);
+    assert!(rows.len() >= 4, "{rows:?}");
+    for i in 1..rows.len() {
+        assert!((rows[i].0 - rows[i - 1].0 - line).abs() < 0.01, "{rows:?}, a line {line}");
+    }
+}
+
+/// A paragraph that starts with a long code span is one empty line below the
+/// one before (the review of 11 December 2026: two).
+#[test]
+fn a_paragraph_that_starts_with_long_code_is_one_line_below() {
+    let (mut pdf, font) = pdf();
+    let code = with_code(&mut pdf);
+    let mut second = Paragraph::new();
+    second.add(TextLine::new(code, 10.8, "someLongFunctionName()"));
+    second.add_joined(TextLine::new(font, 12.0, " is it"));
+    let mut frame = TextFrame::new(vec![paragraph(TextLine::new(font, 12.0, "one")), second]);
+    frame.set_width(300.0);
+    let rows = rows_of(&mut pdf, &mut frame);
+    let line = step(&pdf, font, 12.0);
+    assert!((rows[1].0 - rows[0].0 - 2.0 * line).abs() < 0.01, "{rows:?}, a line {line}");
+}
+
+/// At a line spacing below 1 one empty line of that spacing separates two
+/// paragraphs: two lines of the grid, not three (the review of 11 December
+/// 2026).
+#[test]
+fn a_line_spacing_below_one_keeps_one_empty_line() {
+    for spacing in [0.8, 0.9, 0.99, 1.0, 1.5] {
+        let (mut pdf, font) = pdf();
+        let mut frame = TextFrame::new(vec![
+            paragraph(TextLine::new(font, 12.0, "one")),
+            paragraph(TextLine::new(font, 12.0, "two")),
+        ]);
+        frame.set_width(300.0);
+        frame.set_line_spacing(spacing);
+        let rows = rows_of(&mut pdf, &mut frame);
+        let line = step(&pdf, font, 12.0) * spacing;
+        assert!((rows[1].0 - rows[0].0 - 2.0 * line).abs() < 0.01, "spacing {spacing}: {rows:?}");
+    }
+}
+
+fn wrapping(font: pdfjet::font::FontId, large: &str) -> Paragraph {
+    let mut p = Paragraph::new();
+    p.add(TextLine::new(font, 10.0, &"one two three four five ".repeat(6)));
+    p.add_joined(TextLine::new(font, 20.0, large));
+    p
+}
+
+/// A larger text that wraps takes the lines it needs on each row once: 20
+/// point rows in a frame of 10 point text are two lines apart, not three
+/// (the fuzz of 11 December 2026).
+#[test]
+fn a_larger_text_that_wraps_takes_its_lines_once() {
+    let (mut pdf, font) = pdf();
+    let mut frame = TextFrame::new(vec![wrapping(font, "Big words wrap onto several rows here")]);
+    frame.set_width(200.0);
+    let rows = rows_of(&mut pdf, &mut frame);
+    let line = step(&pdf, font, 10.0);
+    let last = rows.len() - 1;
+    assert!((rows[last].0 - rows[last - 1].0 - 2.0 * line).abs() < 0.01, "{rows:?}, a line {line}");
+}
+
+/// No row is drawn past the bottom of a frame of a height, also one a larger
+/// text wraps onto (the fuzz of 11 December 2026: up to 172 points past it).
+#[test]
+fn no_row_is_drawn_past_the_bottom() {
+    let mut height = 40.0;
+    while height <= 160.0 {
+        let (mut pdf, font) = pdf();
+        let mut frame = TextFrame::new(vec![wrapping(font, "Big words wrap onto several rows here and more")]);
+        frame.set_width(200.0);
+        frame.set_height(height);
+        for _ in 0..20 {
+            if !frame.has_more_text() {
+                break;
+            }
+            let rows = rows_of(&mut pdf, &mut frame);
+            for (r, &(y, descent)) in rows.iter().enumerate().skip(1) {
+                assert!(y + descent <= 10.0 + height + 1e-3, "height {height}, row {r} ends at {}", y + descent);
+            }
+        }
+        height += 7.0;
+    }
+}
+
+/// The baselines of a long text are on the grid to the last: found from the
+/// number of the line, not added up row by row.
+#[test]
+fn the_lines_of_a_long_text_are_on_the_grid() {
+    let (mut pdf, font) = pdf();
+    let mut frame = TextFrame::new(vec![paragraph(TextLine::new(font, 12.0, &"word ".repeat(20000)))]);
+    frame.set_width(30.0);
+    let rows = rows_of(&mut pdf, &mut frame);
+    let f = |x: f64| x as f32 as f64;
+    let line = f(step(&pdf, font, 12.0));
+    let origin = f(10.0 + pdf.fonts[font].get_ascent(12.0));
+    for (i, &(y, _)) in rows.iter().enumerate() {
+        assert_eq!(y, f(origin + f(i as f64 * line)), "row {i}");
+    }
+}
