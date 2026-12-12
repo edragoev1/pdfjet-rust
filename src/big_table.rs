@@ -9,6 +9,7 @@ use crate::page::{PageRef, Rgb, color_to_rgb};
 use crate::pdf::{ElemId, PageId, Pdf, PdfOptions};
 use crate::strings::{quote, trim_space};
 use crate::table::is_number;
+use crate::text_block::Alignment;
 use serde_json::Value;
 
 const MARGIN: f64 = 40.0;
@@ -256,6 +257,16 @@ pub struct BigTable<'a> {
     // The color of every other row, the second, the fourth..., or none
     shading_color: Option<Rgb>,
     numbers_right: bool,
+    // The alignment of each column that set_text_alignment set, of its
+    // header and its rows, in place of right_align_numbers' of its numbers
+    alignment: Vec<Option<Alignment>>,
+    // false: no vertical lines, the lines between the rows alone
+    vertical_lines: bool,
+    // false: no line above the header
+    top_line: bool,
+    border_width: f64,
+    // The first misuse of a setter, which complete returns
+    misuse: Option<String>,
     // The fields of the rows fit their columns on one line: not wrapped
     fields_fit: bool,
     // The rows drawn, for the shading of every other one
@@ -315,6 +326,11 @@ impl<'a> BigTable<'a> {
             column_widths: None,
             shading_color: None,
             numbers_right: false,
+            alignment: Vec::new(),
+            vertical_lines: true,
+            top_line: true,
+            border_width: BORDER_WIDTH,
+            misuse: None,
             fields_fit: false,
             row_count: 0,
             on_page: None,
@@ -403,6 +419,47 @@ impl<'a> BigTable<'a> {
         self
     }
 
+    /// SetTextAlignment: the alignment of the column, of its header and its
+    /// rows, Left, Center or Right, in place of right_align_numbers' of its
+    /// numbers. A column that the table does not have is refused by
+    /// `complete`.
+    pub fn set_text_alignment(&mut self, column: usize, alignment: Alignment) -> &mut Self {
+        if self.alignment.len() <= column {
+            self.alignment.resize(column + 1, None);
+        }
+        self.alignment[column] = Some(alignment);
+        self
+    }
+
+    /// SetVerticalLines: whether the lines between the columns and at the
+    /// sides of the table are drawn. They are unless set; without them the
+    /// table has only the lines between its rows, a lighter look for a long
+    /// table.
+    pub fn set_vertical_lines(&mut self, vertical_lines: bool) -> &mut Self {
+        self.vertical_lines = vertical_lines;
+        self
+    }
+
+    /// SetTopLine: whether the line above the header is drawn, on every
+    /// page. It is unless set; without it and the vertical lines, the table
+    /// has lines under its rows alone.
+    pub fn set_top_line(&mut self, top_line: bool) -> &mut Self {
+        self.top_line = top_line;
+        self
+    }
+
+    /// SetBorderWidth: the width of the table's lines, 0.5 points unless
+    /// set; 0 is the thinnest line of the device. A negative width, or one
+    /// that is not a number, is refused by `complete`.
+    pub fn set_border_width(&mut self, width: f64) -> &mut Self {
+        if width.is_nan() || width < 0.0 {
+            self.misuse.get_or_insert(format!("The border width {width} is not 0 or more."));
+        } else {
+            self.border_width = f(width);
+        }
+        self
+    }
+
     /// What is drawn on each page when it is made, such as its footer: the
     /// page, its number and the count of the pages, called before the
     /// table's header is drawn on it. The rows
@@ -460,6 +517,13 @@ impl<'a> BigTable<'a> {
         pdf: &mut P,
         rows: &[R],
     ) -> Result<(), String> {
+        if let Some(misuse) = &self.misuse {
+            return Err(misuse.clone());
+        }
+        let columns = self.header_fields.len();
+        if let Some(column) = (columns..self.alignment.len()).find(|&c| self.alignment[c].is_some()) {
+            return Err(format!("The table has no column {column}: it has {columns}."));
+        }
         // setVertLines, as the last of the setters that call it leaves them
         self.set_wrap_widths(pdf.fonts());
         if self.on_page.is_some() {
@@ -535,7 +599,7 @@ impl<'a> BigTable<'a> {
         if let Some(on_page) = self.on_page.as_mut() {
             on_page(&mut pdf.page(page), self.page_number, self.page_count);
         }
-        pdf.page(page).set_pen_width(BORDER_WIDTH);
+        pdf.page(page).set_pen_width(self.border_width);
         self.y_text = f(f(self.top + self.vertical_padding) + self.ascent(pdf.fonts(), self.f1));
         let mut header = "";
         if self.struct_element.is_none() {
@@ -602,14 +666,14 @@ impl<'a> BigTable<'a> {
         p.add_artifact_bmc();
         let original = p.pen_color();
         p.set_pen_color_rgb(self.border_color);
-        p.set_pen_width(BORDER_WIDTH);
-        let hw = f(BORDER_WIDTH / 2.0);
+        p.set_pen_width(self.border_width);
+        let hw = f(self.border_width / 2.0);
         let last = self.vert_lines.len() - 1;
         for y in rows {
             p.move_to(f(self.vert_lines[0] - hw), y);
             p.line_to(self.vert_lines[last], y);
         }
-        for i in 0..=last {
+        for i in (0..=last).filter(|_| self.vertical_lines) {
             p.move_to(self.vert_lines[i], f(self.top - hw));
             p.line_to(self.vert_lines[i], f(bottom + hw));
         }
@@ -814,8 +878,11 @@ impl<'a> BigTable<'a> {
             p.set_brush_color_rgb(original);
             p.add_emc();
         }
-        // The line above the text, stroked with the page's other lines
-        self.row_lines.push(f(f(y_text - ascent) - self.vertical_padding));
+        // The line above the text, stroked with the page's other lines, but
+        // above the header when set_top_line leaves it out
+        if self.top_line || !header {
+            self.row_lines.push(f(f(y_text - ascent) - self.vertical_padding));
+        }
         p.set_brush_color(0);
         let tagged = self.struct_element.is_some() && !cell_structure.is_empty();
         let parent = p.page.struct_parent;
@@ -834,13 +901,19 @@ impl<'a> BigTable<'a> {
                 p.add_artifact_bmc();
             }
             let x_left = f(self.vert_lines[i] + self.padding);
+            let set = self.alignment.get(i).copied().flatten();
             let right = !header && self.numbers_right && lines[i].len() == 1 && is_number(&lines[i][0]);
+            let align = set.unwrap_or(if right { Alignment::Right } else { Alignment::Left });
             for (k, line) in lines[i].iter().enumerate() {
                 if line.is_empty() {
                     continue;
                 }
-                let x_text =
-                    if right { f(f(self.vert_lines[i + 1] - self.padding) - width(p.fonts, m, line)) } else { x_left };
+                let x_right = f(self.vert_lines[i + 1] - self.padding);
+                let x_text = match align {
+                    Alignment::Left => x_left,
+                    Alignment::Right => f(x_right - width(p.fonts, m, line)),
+                    Alignment::Center => f(x_left + f(f(f(x_right - x_left) - width(p.fonts, m, line)) / 2.0)),
+                };
                 let mut yt = y_text;
                 if k > 0 {
                     yt = f(yt + f(k as f64 * lh));
