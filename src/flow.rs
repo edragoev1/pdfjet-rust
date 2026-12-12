@@ -481,7 +481,6 @@ impl<'a> Flow<'a> {
             self.ensure(first);
         }
         let mut frame = TextFrame::new(vec![paragraph]);
-        frame.set_paragraph_gap(0.0);
         if let Some(s) = spacing {
             frame.set_line_spacing(s);
         }

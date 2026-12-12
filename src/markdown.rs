@@ -460,7 +460,6 @@ impl Markdown {
 
     fn heading_height(&self, pdf: &Pdf, block: &MarkdownBlock, width: f64) -> f64 {
         let mut frame = TextFrame::new(vec![self.heading_paragraph(block)]);
-        frame.set_paragraph_gap(0.0);
         frame.set_location(0.0, 0.0);
         frame.set_width(width);
         frame.set_height(f(self.bottom - self.margin_top));
@@ -484,7 +483,6 @@ impl Markdown {
             return height;
         }
         let mut frame = TextFrame::new(vec![self.markup.paragraph(&block.text)]);
-        frame.set_paragraph_gap(0.0);
         frame.set_location(0.0, 0.0);
         frame.set_width(width);
         frame.set_height(room);
@@ -532,7 +530,6 @@ impl Markdown {
         let first = first_line_height(&pdf.fonts, &paragraph);
         self.ensure(pdf, first);
         let mut frame = TextFrame::new(vec![paragraph]);
-        frame.set_paragraph_gap(0.0);
         frame.set_location(x, self.y);
         frame.set_width(width);
         frame.set_height(f(self.bottom - self.y));
@@ -759,7 +756,6 @@ impl Markdown {
         }
         let room = f(self.bottom - self.margin_top);
         let mut frame = TextFrame::new(vec![self.markup.paragraph(&paragraph.text)]);
-        frame.set_paragraph_gap(0.0);
         frame.set_location(x, f(self.y + gap));
         frame.set_width(width);
         frame.set_height(room);

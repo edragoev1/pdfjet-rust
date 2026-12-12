@@ -1,6 +1,7 @@
 //! A larger word makes its own row taller, not the rows after it (6
 //! December 2026: a 24 pt word in 11 pt text left an empty line's room
-//! under its row).
+//! under its row): its row and the row after it are whole lines of the
+//! grid apart, the rows after that one line.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -51,15 +52,12 @@ fn a_larger_word_makes_only_its_own_row_taller() {
     assert!(rows.len() >= 5, "{} rows", rows.len());
     let f = &pdf.fonts[font];
     let advance = f.get_body_height(11.0) + f.get_line_gap(11.0);
-    let under = (f.get_body_height(24.0) + f.get_line_gap(24.0) - f.get_ascent(24.0)) + f.get_ascent(11.0);
-    // The word on the second row: that row lowered for it, the third under
-    // it by its descent, the rest the main text's advance apart
-    assert!(rows[1] - rows[0] > advance + 5.0, "the large word's row lowered: {rows:?}");
-    assert!(
-        (rows[2] - rows[1] - under).abs() < 0.02,
-        "the row under the large word {} below it, want {under}",
-        rows[2] - rows[1]
-    );
+    // The word on the second row: that row lowered for it by whole lines of
+    // the grid, the third under it by whole lines, the rest one line apart
+    let lowered = (rows[1] - rows[0]) / advance;
+    assert!(lowered > 1.99 && (lowered - lowered.round()).abs() < 0.002, "lowered {lowered}: {rows:?}");
+    let under = (rows[2] - rows[1]) / advance;
+    assert!(under > 0.99 && (under - under.round()).abs() < 0.002, "under {under}: {rows:?}");
     for i in 3..rows.len() {
         assert!(
             (rows[i] - rows[i - 1] - advance).abs() < 0.02,

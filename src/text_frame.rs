@@ -116,8 +116,15 @@ pub struct TextFrame {
     pub w: f64,
     pub h: f64,
     text_bottom: f64, // The bottom of the text drawn by the last DrawOn
-    paragraph_gap: f64,
-    has_paragraph_gap: bool,
+    // The text line that sets the grid of the lines, found the first time
+    // the frame places a row, and whether it was looked for
+    grid_line: Option<LineRef>,
+    grid_found: bool,
+    // The main text of the paragraph a row was last opened in, found once
+    // for each paragraph: counting the characters of a long text line for
+    // each frame it flows into made the time grow with its square
+    lead_of: Option<usize>,
+    lead_main: LineRef,
     paragraph_index: usize,
     line_index: usize,
     // The tokens of the text line being drawn, shared, so that keeping
@@ -161,8 +168,10 @@ impl TextFrame {
             w: 0.0,
             h: 0.0,
             text_bottom: 0.0,
-            paragraph_gap: 0.0,
-            has_paragraph_gap: false,
+            grid_line: None,
+            grid_found: false,
+            lead_of: None,
+            lead_main: (0, 0),
             paragraph_index: 0,
             line_index: 0,
             tokens: None,
@@ -230,9 +239,67 @@ impl TextFrame {
         self.line_spacing = f(spacing);
     }
 
-    pub fn set_paragraph_gap(&mut self, gap: f64) {
-        self.paragraph_gap = f(gap).max(0.0);
-        self.has_paragraph_gap = true;
+    /// Does nothing: one empty line separates the paragraphs, as the lines
+    /// of a frame are on a grid of lines of its main text, so that the lines
+    /// of frames side by side line up
+    #[deprecated(note = "one line separates paragraphs, so the lines of frames line up")]
+    pub fn set_paragraph_gap(&mut self, _gap: f64) {}
+
+    /// onGrid: the baseline of the first line of the grid at or below the
+    /// baseline: the grid of the frame's main text, whose first baseline is
+    /// its ascent below the top of the frame, and the next ones its line
+    /// advance apart. A baseline within a thousandth of a line below a line
+    /// of the grid is on it.
+    fn on_grid(&self, fonts: &[Font], baseline: f64) -> f64 {
+        let Some(lr) = self.grid_line else {
+            return baseline;
+        };
+        let line = self.line(lr);
+        let step = self.line_advance(fonts, line);
+        if step.is_nan() || step <= 0.0 {
+            return baseline;
+        }
+        let origin = f(self.y + fonts[line.font].get_ascent(line.font_size));
+        let lines = f(f(f(baseline - origin) / step) - f(0.001)).ceil();
+        if lines.is_nan() || lines <= 0.0 {
+            return origin;
+        }
+        f(origin + f(lines * step))
+    }
+
+    /// The text line of the grid, found the first time: the first of the
+    /// frame's text lines in the font and the size that most of its
+    /// characters are in
+    fn find_grid(&mut self) {
+        if self.grid_found {
+            return;
+        }
+        self.grid_found = true;
+        let mut first: Vec<LineRef> = Vec::new();
+        let mut counts: Vec<usize> = Vec::new();
+        for (pi, paragraph) in self.paragraphs.iter().enumerate() {
+            for (li, line) in paragraph.lines.iter().enumerate() {
+                let i = first
+                    .iter()
+                    .position(|&r| {
+                        let other = &self.paragraphs[r.0].lines[r.1];
+                        other.font == line.font && other.font_size == line.font_size
+                    })
+                    .unwrap_or_else(|| {
+                        first.push((pi, li));
+                        counts.push(0);
+                        first.len() - 1
+                    });
+                counts[i] += line.text.chars().count();
+            }
+        }
+        let mut most: Option<usize> = None;
+        for (i, &n) in counts.iter().enumerate() {
+            if most.is_none_or(|m| n > m) {
+                most = Some(n);
+                self.grid_line = Some(first[i]);
+            }
+        }
     }
 
     pub fn get_text_bottom(&self) -> f64 {
@@ -379,25 +446,45 @@ impl TextFrame {
     /// openRow: a row for the text line, under the row before it, or false
     /// when it does not fit the frame
     fn open_row(&mut self, fonts: &[Font], lr: LineRef) -> bool {
-        let line = self.line(lr);
+        self.find_grid();
+        // The first row of a paragraph, or of the frame, is placed for the
+        // paragraph's main text when it is larger than the text the row
+        // starts with, inline code: placed for the code, the row was lowered
+        // for the text after it, by a whole line of the grid
+        let mut lead = lr;
+        let pi = self.paragraph_index;
+        if (!self.row_placed || self.starts_paragraph)
+            && pi < self.paragraphs.len()
+            && !self.paragraphs[pi].lines.is_empty()
+        {
+            if self.lead_of != Some(pi) {
+                self.lead_of = Some(pi);
+                self.lead_main = self.main_text(pi);
+            }
+            let main = self.lead_main;
+            if self.line(main).font_size > self.line(lr).font_size {
+                lead = main;
+            }
+        }
+        let line = self.line(lead);
         let font = &fonts[line.font];
         let mut baseline = f(self.y + font.get_ascent(line.font_size));
         if self.row_placed {
             baseline = self.next_baseline;
             if self.starts_paragraph {
-                let mut gap = f(font.get_body_height(line.font_size) + f(2.0 * font.get_line_gap(line.font_size)));
-                if self.has_paragraph_gap {
-                    gap = self.paragraph_gap;
-                }
+                // The empty line, one line of the grid, then the ascent
+                let grid = self.line(self.grid_line.unwrap_or(lr));
+                let gap = self.line_advance(fonts, grid);
                 baseline = f(baseline + f(gap + font.get_ascent(line.font_size)));
             }
         }
+        baseline = self.on_grid(fonts, baseline);
         if self.h > 0.0 && self.row_placed && f(baseline + font.get_descent(line.font_size)) > f(self.y + self.h) {
             return false;
         }
         self.x_text = self.x;
         self.y_text = baseline;
-        self.row_line = Some(lr);
+        self.row_line = Some(lead);
         if self.row_placed && !self.starts_paragraph && self.spacing_line.is_some() {
             self.row_line = self.spacing_line;
         }
@@ -562,7 +649,7 @@ impl TextFrame {
         }
         let font = &fonts[line.font];
         let rise = f(font.get_ascent(line.font_size) - fonts[row_line.font].get_ascent(row_line.font_size));
-        f(f(self.y_text + rise) + font.get_descent(line.font_size)) > f(self.y + self.h)
+        f(self.on_grid(fonts, f(self.y_text + rise)) + font.get_descent(line.font_size)) > f(self.y + self.h)
     }
 
     fn add_to_row(&mut self, pi: usize, lr: LineRef, text: Vec<u32>, ends_text_line: bool) {
@@ -733,6 +820,8 @@ impl TextFrame {
         if rise == 0.0 {
             return;
         }
+        // Lowered to the next line of the grid that leaves it room
+        rise = f(self.on_grid(fonts, f(self.y_text + rise)) - self.y_text);
         self.y_text = f(self.y_text + rise);
         let y_text = self.y_text;
         for k in 0..self.row.len() {
