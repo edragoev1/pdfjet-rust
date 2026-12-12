@@ -154,7 +154,7 @@ fn the_rows_of_mostly_code_are_one_line_apart() {
     let (mut pdf, font) = pdf();
     let code = with_code(&mut pdf);
     let mut p = Paragraph::new();
-    p.add(TextLine::new(code, 10.8, "TextFrame.setParagraphGap(float) and TextFrame.setLineSpacing(float)"));
+    p.add(TextLine::new(code, 10.8, "TextFrame.setLineSpacing(float) and TextFrame.setLocation(float, float)"));
     p.add_joined(TextLine::new(font, 12.0, " are two of the setters"));
     let mut frame = TextFrame::new(vec![p]);
     frame.set_width(120.0);

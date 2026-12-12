@@ -247,12 +247,6 @@ impl TextFrame {
         self.line_spacing = spacing.clamp(f(0.8), 3.0);
     }
 
-    /// Does nothing: one empty line separates the paragraphs, as the lines
-    /// of a frame are on a grid of lines of its main text, so that the lines
-    /// of frames side by side line up
-    #[deprecated(note = "one line separates paragraphs, so the lines of frames line up")]
-    pub fn set_paragraph_gap(&mut self, _gap: f64) {}
-
     /// The text line of the grid, found the first time: the frame's main
     /// text, whose ascent below the top of the frame is the baseline of the
     /// grid's first line, and whose line advance the distance between its
