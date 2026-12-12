@@ -11,7 +11,7 @@ use crate::strings::trim_space;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-const PRODUCER: &str = "PDFjet 9.2.3";
+const PRODUCER: &str = "PDFjet 9.2.5";
 
 pub type PageId = usize;
 pub type ElemId = usize;

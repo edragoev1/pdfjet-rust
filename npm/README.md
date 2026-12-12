@@ -349,6 +349,22 @@ const bytes = await pdf(document, {
 
 A font given by the name of a built-in one is used in its place.
 
+**Variable fonts,** a .ttf with fvar and gvar tables or a .otf of CFF2
+outlines, such as Source Serif 4, are drawn at any weight between their
+named ones: a face is `{ variable: bytes, axes: { wght: 350 } }`, and PDFjet
+makes the static font a PDF can hold. An axis not given keeps its default;
+a value outside an axis's range is taken as its nearest end. The instances
+are kept for the next documents, up to 4 MB of them, or the size
+`setVariableFontCacheSize(bytes)` sets; give the same bytes each time.
+
+```ts
+const serif = await readFile("SourceSerif4-Variable.otf");
+const bytes = await pdf(document, {
+  fonts: { book: { regular: { variable: serif, axes: { wght: 375 } },
+                   bold: { variable: serif, axes: { wght: 600 } } } },
+});
+```
+
 **Which fonts draw which text.** Plex Sans, Plex Serif and Cascadia Mono
 draw Latin, Greek and Cyrillic. Hebrew, Arabic, Chinese, Japanese, Korean
 and other scripts need a font of your own that has them, such as IBM Plex
