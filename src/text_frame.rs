@@ -112,6 +112,9 @@ pub struct TextFrame {
     pub paragraphs: Vec<Paragraph>,
     listener: Option<Listener>,
     line_spacing: f64,
+    // The space between paragraphs that set_paragraph_gap sets, in points,
+    // when it was set: the rows are then off the grid
+    paragraph_gap: Option<f64>,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -154,6 +157,11 @@ pub struct TextFrame {
     row_base: usize,
     row_below: f64,   // The extra below the row before the open one
     below_extra: f64, // The extra below the row drawn last
+    row_empty: usize, // The empty lines of the grid above the open row
+    // With set_paragraph_gap, how far the rows are below their lines of the
+    // grid, in points: of the rows from here on, and of the open row
+    shift: f64,
+    row_shift: f64,
     row_above: f64,   // The extra above of the text lines on the open row
     row_descent: f64, // The deepest descent of the text lines on the open row
     row_bottom: f64,  // The bottom of the last row drawn
@@ -169,6 +177,7 @@ impl TextFrame {
             paragraphs,
             listener: None,
             line_spacing: 1.0,
+            paragraph_gap: None,
             x: 0.0,
             y: 0.0,
             w: 0.0,
@@ -196,6 +205,9 @@ impl TextFrame {
             row_base: 0,
             row_below: 0.0,
             below_extra: 0.0,
+            row_empty: 0,
+            shift: 0.0,
+            row_shift: 0.0,
             row_above: 0.0,
             row_descent: 0.0,
             row_bottom: 0.0,
@@ -241,10 +253,21 @@ impl TextFrame {
     /// The distance of the rows, a multiple of the font's (its body and
     /// line gap); 1 unless set, as Markdown draws. From 0.8 to 3, NaN taken
     /// as 1, as in the other ports. The empty line between paragraphs is one
-    /// line of the same spacing.
+    /// line of the same spacing, unless set_paragraph_gap sets the gap.
     pub fn set_line_spacing(&mut self, spacing: f64) {
         let spacing = if spacing.is_nan() { 1.0 } else { f(spacing) };
         self.line_spacing = spacing.clamp(f(0.8), 3.0);
+    }
+
+    /// SetParagraphGap: the space between paragraphs, in points, 0 or more:
+    /// from the bottom of the text of a paragraph to the top of the text of
+    /// the next, so paragraphs never overlap; a negative gap or NaN is taken
+    /// as 0. The rows are then off the grid: a row of larger text goes lower
+    /// by as much as it needs, not by whole lines, and the lines of frames
+    /// side by side may not line up. Without it, one empty line of the grid
+    /// separates the paragraphs.
+    pub fn set_paragraph_gap(&mut self, gap: f64) {
+        self.paragraph_gap = Some(if gap > 0.0 { f(gap) } else { 0.0 });
     }
 
     /// The text line of the grid, found the first time: the frame's main
@@ -270,6 +293,21 @@ impl TextFrame {
         let line = self.grid_ref();
         let origin = f(self.y + fonts[line.font].get_ascent(line.font_size));
         f(origin + f(f(index as f64) * self.line_advance(fonts, line)))
+    }
+
+    /// placeFor: the line of the grid of the open row, and how far below it
+    /// the row goes, for text on it that rises the extra above the grid's
+    /// text. On the grid, the empty lines above the row take up to half of
+    /// each of them of the extra of the row before and of this row, and whole
+    /// lines more the rest; with set_paragraph_gap, the row goes lower by the
+    /// extra.
+    fn place_for(&self, fonts: &[Font], above: f64) -> (usize, f64) {
+        let extra = f(self.row_below + above);
+        if self.paragraph_gap.is_some() {
+            return (self.row_base, f(self.row_shift + extra));
+        }
+        let room = f(f(f(self.row_empty as f64) * self.line_advance(fonts, self.grid_ref())) / 2.0);
+        (self.row_base + self.lines_for(fonts, f(extra - room)), self.row_shift)
     }
 
     /// linesFor: how many lines of the grid the extra height takes: none for
@@ -449,6 +487,7 @@ impl TextFrame {
         self.row_index = 0;
         self.next_index = 0;
         self.below_extra = 0.0;
+        self.shift = 0.0;
         self.join_reserved = false;
         self.leading_space = false;
         self.row_end_space = false;
@@ -506,8 +545,18 @@ impl TextFrame {
             self.x_text = self.x;
             self.row_open = false;
             if !self.paragraphs[pi].lines.is_empty() {
-                // The next paragraph after an empty line of the grid
+                // The next paragraph after an empty line of the grid, or
+                // after the gap: from the bottom of the grid's text to its top
                 self.next_index = self.row_index + 2;
+                if let Some(gap) = self.paragraph_gap {
+                    let g = self.grid_ref();
+                    let font = &fonts[g.font];
+                    let below = f(font.get_descent(g.font_size) + gap);
+                    let apart = f(below + font.get_ascent(g.font_size));
+                    let advance = self.line_advance(fonts, g);
+                    self.next_index = self.row_index + 1;
+                    self.shift = f(self.shift + f(apart - advance));
+                }
             }
             self.paragraph_index += 1;
             self.line_index = 0;
@@ -524,6 +573,8 @@ impl TextFrame {
         let first = !self.row_placed;
         self.row_base = if first { 0 } else { self.next_index };
         self.row_below = if first { 0.0 } else { self.below_extra };
+        self.row_shift = if first { 0.0 } else { self.shift };
+        self.row_empty = if first { 0 } else { self.next_index.saturating_sub(self.row_index + 1) };
         let line = self.line(lr);
         let above = self.extra_above(fonts, line);
         let descent = fonts[line.font].get_descent(line.font_size);
@@ -532,9 +583,10 @@ impl TextFrame {
         }
         self.row_above = above;
         self.row_descent = descent;
-        self.row_index = self.row_base + self.lines_for(fonts, self.row_below);
+        let (index, shift) = self.place_for(fonts, 0.0);
+        self.row_index = index;
         self.x_text = self.x;
-        self.y_text = self.baseline_at(fonts, self.row_index);
+        self.y_text = f(self.baseline_at(fonts, index) + shift);
         self.row_open = true;
         self.first_row = first;
         self.row_placed = true;
@@ -553,8 +605,8 @@ impl TextFrame {
             above = above.max(self.row_above);
             descent = descent.max(self.row_descent);
         }
-        let index = self.row_base + self.lines_for(fonts, f(self.row_below + above));
-        f(self.baseline_at(fonts, index) + descent) <= f(self.y + self.h)
+        let (index, shift) = self.place_for(fonts, above);
+        f(f(self.baseline_at(fonts, index) + shift) + descent) <= f(self.y + self.h)
     }
 
     /// drawTokens: the tokens of the text line from where it stopped, in
@@ -815,9 +867,11 @@ impl TextFrame {
                 ascent = ascent.max(fonts[line.font].get_ascent(line.font_size));
             }
         }
-        self.row_index = self.row_base + self.lines_for(fonts, f(self.row_below + above));
+        let (index, shift) = self.place_for(fonts, above);
+        self.row_index = index;
+        self.shift = shift;
         self.below_extra = below;
-        self.y_text = self.baseline_at(fonts, self.row_index);
+        self.y_text = f(self.baseline_at(fonts, index) + shift);
         let y_text = self.y_text;
         for k in 0..self.row.len() {
             let (pi, lr, has_text, starts, ends) = {

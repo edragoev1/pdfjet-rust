@@ -294,3 +294,67 @@ fn japanese_text_ending_in_spaces() {
     assert_eq!(pieces_of("日本語のテキスト  "), plain);
     assert_eq!(pieces_of("日本語の  テキスト"), plain);
 }
+
+/// Draws a paragraph of 10 pt text, one of the size, and one of 10 pt text
+/// again, each one line, and returns their baselines and the step of the grid.
+fn three_rows(size: f64, gap: Option<f64>) -> (Vec<f64>, f64) {
+    let (mut pdf, font) = pdf();
+    let text = "The text of the paragraph, longer than the name";
+    let mut frame = TextFrame::new(vec![
+        paragraph(TextLine::new(font, 10.0, text)),
+        paragraph(TextLine::new(font, size, "Name")),
+        paragraph(TextLine::new(font, 10.0, text)),
+    ]);
+    frame.set_width(400.0);
+    if let Some(gap) = gap {
+        frame.set_paragraph_gap(gap);
+    }
+    let rows = baselines(&mut pdf, &mut frame, &[10.0]);
+    let f = &pdf.fonts[font];
+    (rows, f.get_body_height(10.0) + f.get_line_gap(10.0))
+}
+
+/// A paragraph a little larger than the text, a name of 13 points among
+/// paragraphs of 10, is on the next line but one, as a paragraph of the text
+/// is: the empty lines above and below it take what it rises above the text
+/// and reaches below it. Each such paragraph took two lines more, so a notice
+/// of eight names ran past the bottom of the page (the benchmark of 12
+/// December 2026).
+#[test]
+fn a_slightly_larger_paragraph_takes_no_more_lines() {
+    let (rows, step) = three_rows(13.0, None);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!((rows[1] - rows[0] - 2.0 * step).abs() < 0.01, "{rows:?}, a line {step}");
+    assert!((rows[2] - rows[1] - 2.0 * step).abs() < 0.01, "{rows:?}, a line {step}");
+}
+
+/// A heading much larger than the text still goes lower by whole lines, for
+/// what it rises above the text past half the empty line, the rows on the
+/// grid; the text after it is on the next line but one.
+#[test]
+fn a_much_larger_paragraph_takes_whole_lines() {
+    let (rows, step) = three_rows(30.0, None);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    let lines = (rows[1] - rows[0]) / step;
+    assert!(lines > 2.5 && (lines - lines.round()).abs() < 0.001, "{lines} lines");
+    assert!((rows[2] - rows[1] - 2.0 * step).abs() < 0.01, "{rows:?}, a line {step}");
+}
+
+/// set_paragraph_gap sets the space from the bottom of the text of a
+/// paragraph to the top of the text of the next, off the grid; a larger
+/// paragraph goes lower by as much as it rises above the text, not by whole
+/// lines.
+#[test]
+fn set_paragraph_gap_is_the_space_between_the_paragraphs() {
+    let (rows, _) = three_rows(13.0, Some(6.0));
+    let (pdf, font) = pdf();
+    let f = &pdf.fonts[font];
+    let apart = f.get_descent(10.0) + 6.0 + f.get_ascent(10.0);
+    let rise = f.get_ascent(13.0) - f.get_ascent(10.0);
+    let deeper = f.get_descent(13.0) - f.get_descent(10.0);
+    assert!((rows[1] - rows[0] - (apart + rise)).abs() < 0.01, "{rows:?}");
+    assert!((rows[2] - rows[1] - (apart + deeper)).abs() < 0.01, "{rows:?}");
+    let (rows, _) = three_rows(10.0, Some(-5.0));
+    let zero = f.get_descent(10.0) + f.get_ascent(10.0);
+    assert!((rows[1] - rows[0] - zero).abs() < 0.01, "a negative gap: {rows:?}");
+}
