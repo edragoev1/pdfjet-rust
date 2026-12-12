@@ -260,3 +260,37 @@ fn the_lines_of_a_long_text_are_on_the_grid() {
         assert_eq!(y, f(origin + f(i as f64 * line)), "row {i}");
     }
 }
+
+/// Draws the text in a frame 22.5 points wide and returns the pieces drawn,
+/// each with a bar after it.
+fn pieces_of(text: &str) -> String {
+    let (mut pdf, font) = pdf();
+    let mut frame = TextFrame::new(vec![paragraph(TextLine::new(font, 10.0, text))]);
+    frame.set_width(22.5);
+    let pieces: Rc<RefCell<String>> = Rc::default();
+    let into = pieces.clone();
+    frame.set_listener(Some(Box::new(move |line, _, _, _| {
+        let mut p = into.borrow_mut();
+        p.push_str(&line.text);
+        p.push('|');
+    })));
+    let mut pages = vec![Page::new(612.0, 792.0).unwrap()];
+    let mut p = detached(&mut pdf, &mut pages, 0);
+    let fonts = p.fonts;
+    frame.set_location(10.0, 10.0);
+    frame.draw_on(fonts, Some(&mut p));
+    pieces.borrow().clone()
+}
+
+/// Text in Japanese that ends in spaces, or has spaces where a row breaks, is
+/// drawn as it is without them: no row of spaces after it, no row starting
+/// with spaces (the fuzz of 11 December 2026). The line breaking of Chinese
+/// and Japanese starts from the text, not the font: IBM Plex Sans has no
+/// Japanese, and each character is measured as its missing glyph.
+#[test]
+fn japanese_text_ending_in_spaces() {
+    let plain = pieces_of("日本語のテキスト");
+    assert!(plain.matches('|').count() > 1, "one row only: {plain}");
+    assert_eq!(pieces_of("日本語のテキスト  "), plain);
+    assert_eq!(pieces_of("日本語の  テキスト"), plain);
+}
