@@ -111,7 +111,14 @@ pub struct Page {
     text_font_size: f64,
     kern_font: Option<FontId>,
     kern_previous: i64,
+    /// The colors of the keywords of the text line or block being drawn
+    /// (setHighlightColors), each word drawn in its own: None for none
+    pub highlight: Option<HighlightColors>,
 }
+
+/// Keywords and their colors, 0xRRGGBB: a word is drawn in the color of
+/// its keyword, matched as written, or in lower case
+pub type HighlightColors = std::sync::Arc<std::collections::HashMap<String, i64>>;
 
 impl Page {
     /// The page, its size checked; the PDF adds it (Pdf::new_page)
@@ -156,6 +163,7 @@ impl Page {
             text_font_size: 0.0,
             kern_font: None,
             kern_previous: -1,
+            highlight: None,
         })
     }
 
@@ -659,7 +667,9 @@ impl PageRef<'_> {
             self.nums(&[f(x + line.x_offset), ty]);
             self.s("Tm\n");
             if has_fallback {
-                self.draw_text_block_line(font, fallback, size, fallback_size, &line.text);
+                self.draw_text_block_line(font, fallback, size, fallback_size, &line.text, text_color);
+            } else if let Some(colors) = self.page.highlight.clone() {
+                self.draw_colored_string(font, &line.text, text_color, &colors);
             } else {
                 self.s("<");
                 self.draw_unicode_string(font, &line.text);
@@ -730,25 +740,38 @@ impl PageRef<'_> {
         }
     }
 
-    fn draw_text_block_line(&mut self, font: FontId, fallback: FontId, size: f64, fallback_size: f64, text: &[u32]) {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_text_block_line(
+        &mut self,
+        font: FontId,
+        fallback: FontId,
+        size: f64,
+        fallback_size: f64,
+        text: &[u32],
+        text_color: Rgb,
+    ) {
         let (mut active, mut start) = (font, 0);
         for i in 0..text.len() {
             let cf = font_of(self.fonts, font, fallback, active, text, i);
             if cf != active {
-                self.draw_text_block_run(active, &text[start..i]);
+                self.draw_text_block_run(active, &text[start..i], text_color);
                 start = i;
                 active = cf;
                 self.write_text_font(active, if active == font { size } else { fallback_size }, false);
             }
         }
-        self.draw_text_block_run(active, &text[start..]);
+        self.draw_text_block_run(active, &text[start..], text_color);
         if active != font {
             self.write_text_font(font, size, false);
         }
     }
 
-    fn draw_text_block_run(&mut self, font: FontId, text: &[u32]) {
+    fn draw_text_block_run(&mut self, font: FontId, text: &[u32], text_color: Rgb) {
         if text.is_empty() {
+            return;
+        }
+        if let Some(colors) = self.page.highlight.clone() {
+            self.draw_colored_string(font, text, text_color, &colors);
             return;
         }
         self.s("<");
@@ -780,11 +803,61 @@ impl PageRef<'_> {
         let ty = f(self.page.height - y);
         self.nums(&[x, ty]);
         self.s("Td\n");
-        self.set_brush_color_rgb(brush);
-        self.s("<");
-        self.draw_unicode_string(font, text);
-        self.s("> Tj\n");
+        if let Some(colors) = self.page.highlight.clone() {
+            self.draw_colored_string(font, text, brush, &colors);
+        } else {
+            self.set_brush_color_rgb(brush);
+            self.s("<");
+            self.draw_unicode_string(font, text);
+            self.s("> Tj\n");
+        }
         self.s("ET\n");
+    }
+
+    /// The text drawn word by word, each word in its keyword's color or in
+    /// the brush's, kerned across the words as one string (Go's
+    /// drawColoredString): a word is letters and digits, a mark kept with
+    /// the character before it
+    fn draw_colored_string(&mut self, font: FontId, text: &[u32], brush: Rgb, colors: &HighlightColors) {
+        let kerned = self.fonts[font].kerns();
+        if kerned {
+            self.page.kern_previous = -1;
+            self.page.kern_font = Some(font);
+        }
+        let (mut word, mut other): (Vec<u32>, Vec<u32>) = (Vec::new(), Vec::new());
+        let mut in_word = false;
+        for &c in text {
+            if !is_any_mark(c) {
+                in_word = is_letter_or_digit(c);
+            }
+            if in_word {
+                self.draw_word(font, &mut other, brush, colors);
+                word.push(c);
+            } else {
+                self.draw_word(font, &mut word, brush, colors);
+                other.push(c);
+            }
+        }
+        self.draw_word(font, &mut word, brush, colors);
+        self.draw_word(font, &mut other, brush, colors);
+        if kerned {
+            self.page.kern_font = None;
+        }
+    }
+
+    fn draw_word(&mut self, font: FontId, buf: &mut Vec<u32>, brush: Rgb, colors: &HighlightColors) {
+        if buf.is_empty() {
+            return;
+        }
+        let word: String = buf.iter().filter_map(|&c| char::from_u32(c)).collect();
+        match colors.get(&word).or_else(|| colors.get(&word.to_lowercase())) {
+            Some(&color) => self.set_brush_color(color),
+            None => self.set_brush_color_rgb(brush),
+        }
+        self.s("<");
+        self.draw_glyphs(font, buf);
+        self.s("> Tj\n");
+        buf.clear();
     }
 
     fn write_text_font(&mut self, font: FontId, size: f64, precise: bool) {
@@ -1821,4 +1894,27 @@ pub fn to_utf16_hex(text: &str) -> String {
         }
     }
     hex
+}
+
+/// A mark of any kind, Mn, Mc or Me, as Go's unicode.IsMark
+fn is_any_mark(c: u32) -> bool {
+    use unicode_general_category::{GeneralCategory as G, get_general_category};
+    char::from_u32(c)
+        .is_some_and(|ch| matches!(get_general_category(ch), G::NonspacingMark | G::SpacingMark | G::EnclosingMark))
+}
+
+/// A letter or a decimal digit, as Go's unicode.IsLetter and IsDigit
+fn is_letter_or_digit(c: u32) -> bool {
+    use unicode_general_category::{GeneralCategory as G, get_general_category};
+    char::from_u32(c).is_some_and(|ch| {
+        matches!(
+            get_general_category(ch),
+            G::UppercaseLetter
+                | G::LowercaseLetter
+                | G::TitlecaseLetter
+                | G::ModifierLetter
+                | G::OtherLetter
+                | G::DecimalNumber
+        )
+    })
 }

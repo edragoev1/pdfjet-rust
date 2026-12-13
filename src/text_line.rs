@@ -3,7 +3,7 @@
 //! text's font draws all of it.
 
 use crate::font::{FontId, f, string_width_fb};
-use crate::page::{PageRef, Rgb, TRANSPARENT, color_to_rgb};
+use crate::page::{HighlightColors, PageRef, Rgb, TRANSPARENT, color_to_rgb};
 use crate::pdf::link_annotation;
 
 #[derive(Clone)]
@@ -31,6 +31,8 @@ pub struct TextLine {
     pub line_breaks: i64,
     /// Of a piece of a line: the line's alternate description, when it is not its text
     pub piece_of_alt: Option<String>,
+    /// The colors of its keywords (set_highlight_colors), or None
+    pub highlight: Option<HighlightColors>,
 }
 
 impl TextLine {
@@ -55,6 +57,7 @@ impl TextLine {
             is_last_token: false,
             line_breaks: 0,
             piece_of_alt: None,
+            highlight: None,
         }
     }
 
@@ -90,6 +93,12 @@ impl TextLine {
     /// A line of the text, otherwise this one, a piece of it: made field by
     /// field, so that the whole text of the line is not copied for each
     /// piece a frame draws of it
+    /// The colors of keywords, 0xRRGGBB: a word is drawn in its keyword's
+    /// color, the keyword matched as written, or a word in lower case
+    pub fn set_highlight_colors(&mut self, colors: std::collections::HashMap<String, i64>) {
+        self.highlight = Some(std::sync::Arc::new(colors));
+    }
+
     pub fn copy_with_text(&self, text: &str) -> TextLine {
         TextLine {
             text: text.into(),
@@ -111,6 +120,7 @@ impl TextLine {
             is_last_token: false,
             line_breaks: 0,
             piece_of_alt: self.piece_of_alt.clone(),
+            highlight: self.highlight.clone(),
         }
     }
 
@@ -152,6 +162,7 @@ impl TextLine {
         if self.uri.is_empty() {
             p.add_bdc(&self.structure_type, &self.language, "", alt);
         }
+        p.page.highlight = self.highlight.clone();
         p.draw_string_using_fallback_font(
             self.font,
             self.fallback_font,
@@ -161,6 +172,7 @@ impl TextLine {
             f(self.y + 0.0),
             self.text_color,
         );
+        p.page.highlight = None;
         p.add_emc();
         let font = &p.fonts[self.font];
         if self.underline || self.strikeout {

@@ -116,6 +116,7 @@ export interface TextLineOptions {
     altDescription?: string;
     structureType?: StructureType;
     URIAction?: string;
+    highlightColors?: Record<string, ColorValue>;
 }
 
 /** A line of text, its baseline at (x, y) */
@@ -134,6 +135,8 @@ export declare class TextLine {
     setLanguage(language: string): this;
     setAltDescription(text: string): this;
     setStructureType(type: StructureType): this;
+    /** Words drawn in colors of their own, { Everyone: Color.darkred }: as written, or a word in lower case */
+    setHighlightColors(colors: Record<string, ColorValue>): this;
     /** A link: the text opens the URI */
     setURIAction(uri: string): this;
     getWidth(): number;
@@ -158,6 +161,7 @@ export interface TextBlockOptions {
     structureType?: StructureType;
     underline?: boolean;
     strikeout?: boolean;
+    highlightColors?: Record<string, ColorValue>;
 }
 
 /** A block of text wrapped to its width (500 unless set), with padding and a border if set */
@@ -182,6 +186,8 @@ export declare class TextBlock {
     setStructureType(type: StructureType): this;
     setUnderline(on?: boolean): this;
     setStrikeout(on?: boolean): this;
+    /** Words drawn in colors of their own, { Everyone: Color.darkred }, matched ignoring case */
+    setHighlightColors(colors: Record<string, ColorValue>): this;
     /** The height it is drawn, its lines and its padding */
     getHeight(): number;
     /** Drawn: its bottom right corner, [x, y] */

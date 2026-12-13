@@ -605,7 +605,12 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         .setFontSize(18)
         .setLocation(50, 36)
         .drawOn(page);
-    const english = new TextBlock(font, text("english")).setLocation(50, 50).setWidth(473).setPadding(10).setBorderColor(Color.blue);
+    const english = new TextBlock(font, text("english"))
+        .setLocation(50, 50)
+        .setWidth(473)
+        .setPadding(10)
+        .setBorderColor(Color.blue)
+        .setHighlightColors({ Everyone: Color.darkred, Pay: Color.darkgreen, Freedom: Color.blue });
     const height = english.getHeight();
     let [x, y] = english.drawOn(page);
     y - 50 === height ? pass("draw: getHeight, the height drawOn draws") : fail("draw: getHeight", `${height}, and drawn ${y - 50}`);

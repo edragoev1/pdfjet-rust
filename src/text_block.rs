@@ -3,7 +3,7 @@
 
 use crate::font::{FontId, f, string_width_fb};
 use crate::line_breaking::{Runs, lines_that_fit, text_block_lines, with_ellipsis, with_ellipsis_left};
-use crate::page::{PageRef, Rgb, TRANSPARENT, TextBlockLine, color_to_rgb};
+use crate::page::{HighlightColors, PageRef, Rgb, TRANSPARENT, TextBlockLine, color_to_rgb};
 use crate::rect::draw_rect_on;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -36,6 +36,8 @@ pub struct TextBlock {
     /// Go's and Java's TextBlock draw them
     pub underline: bool,
     pub strikeout: bool,
+    /// The colors of its keywords, matched ignoring case, or None
+    highlight: Option<HighlightColors>,
 }
 
 impl TextBlock {
@@ -61,6 +63,7 @@ impl TextBlock {
             structure_type: "P".into(),
             underline: false,
             strikeout: false,
+            highlight: None,
         }
     }
     pub fn set_font_size(&mut self, size: f64) {
@@ -90,6 +93,12 @@ impl TextBlock {
     }
     pub fn set_border_color(&mut self, c: i64) {
         self.border_color = if c == TRANSPARENT { None } else { Some(color_to_rgb(c)) };
+    }
+    /// The colors of keywords, 0xRRGGBB, matched ignoring case: a word is
+    /// drawn in its keyword's color (Go's SetHighlightColors)
+    pub fn set_highlight_colors(&mut self, colors: std::collections::HashMap<String, i64>) {
+        let lower = colors.into_iter().map(|(k, v)| (k.to_lowercase(), v)).collect();
+        self.highlight = Some(std::sync::Arc::new(lower));
     }
     pub fn set_border_width(&mut self, w: f64) {
         self.border_width = f(w);
@@ -176,6 +185,7 @@ impl TextBlock {
         }
         p.note_heading(&self.structure_type, &self.text_content, self.y);
         p.add_bdc(&self.structure_type, &self.language, &self.text_content, "");
+        p.page.highlight = self.highlight.clone();
         p.draw_text_block(
             self.font,
             self.fallback_font,
@@ -189,6 +199,7 @@ impl TextBlock {
             &self.language,
             (self.underline, self.strikeout),
         );
+        p.page.highlight = None;
         p.add_emc();
         p.restore_graphics_state();
         (f(self.x + self.width), f(self.y + block_height))

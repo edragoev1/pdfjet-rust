@@ -75,6 +75,23 @@ fn color(op: &Value, key: &str, default: i64) -> Result<i64, String> {
     }
 }
 
+/// The colors of keywords, {"Everyone": "darkred", "Pay": 0x006400}, or
+/// None without them
+fn highlight(op: &Value) -> Result<Option<HashMap<String, i64>>, String> {
+    match op.get("highlightColors") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(map)) => {
+            let mut colors = HashMap::new();
+            for (word, value) in map {
+                let one = json!({ "highlightColors": value });
+                colors.insert(word.clone(), color(&one, "highlightColors", 0)?);
+            }
+            Ok(Some(colors))
+        }
+        Some(_) => Err("highlightColors: an object of words and their colors".into()),
+    }
+}
+
 impl Session {
     /// A PDF of the options: "compliance" ("PDF_A_3A_UA_1", the default,
     /// or "PDF_UA_1"), "title", "language" (en-US unless given)
@@ -261,6 +278,9 @@ impl Session {
         line.uri = text(op, "uri")?.into();
         line.underline = flag(op, "underline")?;
         line.strikeout = flag(op, "strikeout")?;
+        if let Some(colors) = highlight(op)? {
+            line.set_highlight_colors(colors);
+        }
         let width = line.get_width(&self.pdf.fonts);
         let (x, y) = (line.x, line.y);
         line.draw_on(&mut self.pdf.page(page));
@@ -291,6 +311,9 @@ impl Session {
         }
         block.underline = flag(op, "underline")?;
         block.strikeout = flag(op, "strikeout")?;
+        if let Some(colors) = highlight(op)? {
+            block.set_highlight_colors(colors);
+        }
         if flag(op, "measure")? {
             let h = block.get_height(&self.pdf.fonts);
             return Ok(json!({"height": h}));

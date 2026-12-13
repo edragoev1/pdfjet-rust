@@ -1,10 +1,12 @@
 //! Example_01 of PDFjet for Java, with the engine's own objects: a heading,
-//! three text blocks (English, Greek, Bulgarian) and a small square. npm's
+//! three text blocks (English, Greek, Bulgarian), keywords of the first in
+//! colors of their own, and a small square. npm's
 //! test.mjs draws it with @pdfjet/core/draw, the classes of TypeScript, and
 //! the two PDFs are the same, their date and ID aside.
 //!
 //!   cargo run --example example_01 english.txt greek.txt bulgarian.txt out.pdf
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use pdfjet::builtin_faces::BuiltinFonts;
@@ -47,6 +49,11 @@ fn main() {
     };
     let mut english = block(&read(1), 50.0, 50.0);
     english.set_border_color(BLUE);
+    english.set_highlight_colors(HashMap::from([
+        ("Everyone".to_string(), 0x8b0000),
+        ("Pay".to_string(), 0x006400),
+        ("Freedom".to_string(), BLUE),
+    ]));
     let (x, y) = english.draw_on(&mut pdf.page(page));
 
     draw_rect_on(&mut pdf.page(page), x, y, 30.0, 30.0, 0.0, None, Some([0.0, 0.0, 1.0]), 0.5);

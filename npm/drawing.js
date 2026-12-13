@@ -413,6 +413,14 @@ export class TextLine {
         this.#o.structureType = type;
         return this;
     }
+    /**
+     * Words drawn in colors of their own: { Everyone: Color.darkred, Pay: "#006400" }, matched as written,
+     * or a word in lower case
+     */
+    setHighlightColors(colors) {
+        this.#o.highlightColors = colors;
+        return this;
+    }
     setURIAction(uri) {
         this.#o.uri = uri;
         return this;
@@ -508,6 +516,11 @@ export class TextBlock {
     }
     setStrikeout(on = true) {
         this.#o.strikeout = on;
+        return this;
+    }
+    /** Words drawn in colors of their own: { Everyone: Color.darkred, Pay: "#006400" }, matched ignoring case */
+    setHighlightColors(colors) {
+        this.#o.highlightColors = colors;
         return this;
     }
     /** The height it is drawn, its lines and its padding */

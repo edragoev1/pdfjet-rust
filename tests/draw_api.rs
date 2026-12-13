@@ -87,3 +87,44 @@ fn what_is_not_right_is_refused_in_its_words() {
     );
     assert!(Session::new(&json!({"compliance": "PDF_A_1B"}), face, None, None).is_err());
 }
+
+/// The kerning of each pair, before each "] TJ", of the PDF's page
+fn kernings(pdf: &[u8]) -> Vec<String> {
+    let objects = pdfjet::pdf_reader::read_pdf(pdf).unwrap();
+    let mut out = Vec::new();
+    for o in &objects {
+        if let Some(data) = o.get_data() {
+            let text = String::from_utf8_lossy(data);
+            for piece in text.split("] TJ").filter(|p| p.contains("> Tj\n[")) {
+                out.push(piece.rsplit('[').next().unwrap().to_string());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn words_in_their_colors_are_kerned_as_one_string() {
+    // "To." with "To" in red: the pair o. kerned across the change of color,
+    // as Go's drawColoredString (each word kerned alone, a line was drawn
+    // wider than it measured)
+    let draw = |colors: Option<serde_json::Value>| {
+        let mut s = Session::new(&json!({"title": "t"}), face, Some(DATE.into()), Some(UUID.into())).unwrap();
+        let font = s.call(&json!({"op": "font", "family": "Plex Sans"})).unwrap()["font"].clone();
+        s.call(&json!({"op": "kerning", "font": font, "on": true})).unwrap();
+        let page = s.call(&json!({"op": "page"})).unwrap()["page"].clone();
+        let end = s
+            .call(&json!({"op": "textLine", "page": page, "font": font, "size": 24, "text": "To. AVATAR, Ty.",
+                "x": 40, "y": 60, "highlightColors": colors}))
+            .unwrap();
+        (joined(s.complete().unwrap()), end)
+    };
+    let (plain, plain_end) = draw(None);
+    let (colored, colored_end) = draw(Some(json!({"To": "red", "AVATAR": 0x0000ff, "ty": "green"})));
+    let k = kernings(&plain);
+    assert!(k.len() >= 4, "too few kerned pairs to test: {k:?}");
+    assert_eq!(k, kernings(&colored), "the colored line is not kerned as the plain one");
+    assert_eq!(plain_end, colored_end);
+    let page = String::from_utf8_lossy(&colored).into_owned();
+    assert!(page.len() > plain.len(), "the colors are not drawn");
+}
