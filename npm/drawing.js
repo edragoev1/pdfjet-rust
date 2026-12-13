@@ -225,6 +225,8 @@ const handleOf = (pdf) => {
 };
 const call = (pdf, op) => drawCall(handleOf(pdf), op);
 const creating = Symbol("PDF.create");
+// A page the engine added, such as a BigTable's: new Page(pdf, size, pageOf, id)
+const pageOf = Symbol("page");
 
 /** A PDF being made: await PDF.create(options), draw on its pages, then complete() for its bytes */
 export class PDF {
@@ -332,12 +334,20 @@ export class Page {
     #id;
     #width;
     #height;
-    constructor(pdf, pageSize = Letter.PORTRAIT) {
+    constructor(pdf, pageSize = Letter.PORTRAIT, token = undefined, id = undefined) {
         const [width, height] = pageSize;
         this.#pdf = pdf;
-        this.#id = call(pdf, { op: "page", width, height }).page;
+        this.#id = token === pageOf ? id : call(pdf, { op: "page", width, height }).page;
         this.#width = width;
         this.#height = height;
+    }
+    /** @internal */
+    get pdf() {
+        return this.#pdf;
+    }
+    /** @internal */
+    get id() {
+        return this.#id;
     }
     /** @internal */
     draw(op) {
@@ -645,5 +655,166 @@ export class Image {
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page) {
         return page.draw({ op: "image", ...this.#o, image: this.#id, width: this.#width, height: this.#height });
+    }
+}
+
+/**
+ * A table of any number of rows, drawn a row at a time on as many pages as it takes, its header at the top of
+ * each: new BigTable(pdf, headerFont, rowsFont, Letter.PORTRAIT), setTableData(header, rows), complete().
+ * Fields too long for their columns wrap.
+ */
+export class BigTable {
+    #pdf;
+    #size;
+    #o;
+    #pages = [];
+    #firstPage = null;
+    #endY = 0;
+    // Java's footer: "Page {page} of {pages}" in the header's font, unless set
+    #footer = { text: "Page {page} of {pages}", font: null, size: 0, offset: -1 };
+    #headerFont;
+    constructor(pdf, headerFont, rowsFont, pageSize = Letter.PORTRAIT) {
+        fontOf(headerFont, "BigTable");
+        fontOf(rowsFont, "BigTable");
+        this.#pdf = pdf;
+        this.#size = pageSize;
+        this.#headerFont = headerFont;
+        this.#o = {
+            headerFont: headerFont.id,
+            headerSize: headerFont.getSize(),
+            rowsFont: rowsFont.id,
+            rowsSize: rowsFont.getSize(),
+            pageWidth: pageSize[0],
+            pageHeight: pageSize[1],
+            header: [],
+            rows: [],
+        };
+    }
+    /** The header, and the rows, each an array of strings */
+    setTableData(header, rows) {
+        this.#o.header = header;
+        this.#o.rows = rows;
+        return this;
+    }
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    setColumnWidths(...widths) {
+        this.#o.columnWidths = widths.flat();
+        return this;
+    }
+    setColumnWidthsInPercent(...percents) {
+        this.#o.columnWidthsInPercent = percents.flat();
+        return this;
+    }
+    /** A column's alignment, its header's and its fields' */
+    setTextAlignment(column, alignment) {
+        (this.#o.alignments ??= {})[column] = alignment;
+        return this;
+    }
+    /** The columns of numbers aligned to the right */
+    rightAlignNumbers() {
+        this.#o.rightAlignNumbers = true;
+        return this;
+    }
+    /** The fonts of the characters the header's font and the rows' do not have */
+    setFallbackFonts(header, rows) {
+        this.#o.headerFallbackFont = header == null ? null : fontOf(header, "setFallbackFonts").id;
+        this.#o.rowsFallbackFont = rows == null ? null : fontOf(rows, "setFallbackFonts").id;
+        return this;
+    }
+    setPadding(padding) {
+        this.#o.padding = padding;
+        return this;
+    }
+    setVerticalPadding(padding) {
+        this.#o.verticalPadding = padding;
+        return this;
+    }
+    /** The backdrop of the header */
+    setHeaderColor(color) {
+        this.#o.headerColor = color;
+        return this;
+    }
+    /** The color of every other row */
+    setShadingColor(color) {
+        this.#o.shadingColor = color;
+        return this;
+    }
+    setBorderColor(color) {
+        this.#o.borderColor = color;
+        return this;
+    }
+    setBorderWidth(width) {
+        this.#o.borderWidth = width;
+        return this;
+    }
+    setVerticalLines(on) {
+        this.#o.verticalLines = on;
+        return this;
+    }
+    setTopLine(on) {
+        this.#o.topLine = on;
+        return this;
+    }
+    setBottomMargin(margin) {
+        this.#o.bottomMargin = margin;
+        return this;
+    }
+    /** The page the table starts on, at y, such as one with a title above it; the rest are new */
+    setFirstPage(page, y) {
+        if (!(page instanceof Page)) throw new TypeError("setFirstPage: a Page");
+        this.#firstPage = page;
+        this.#o.firstPage = page.id;
+        this.#o.firstPageY = y;
+        return this;
+    }
+    /** Promises that every field fits its column on one line: none is measured for wrapping */
+    setFieldsFit() {
+        this.#o.fieldsFit = true;
+        return this;
+    }
+    /**
+     * The footer of each page, centered at its bottom, "{page}" and "{pages}" its number and their count:
+     * "Page {page} of {pages}" in the header's font unless set; null or "" for none
+     */
+    setFooter(text, font = null) {
+        this.#footer.text = text;
+        this.#footer.font = font == null ? null : fontOf(font, "setFooter");
+        return this;
+    }
+    /** The size of the footer's text, the size of its font unless set */
+    setFooterFontSize(size) {
+        this.#footer.size = size;
+        return this;
+    }
+    /** The distance from the bottom of the page to the footer's baseline, the font's ascent unless set */
+    setFooterOffset(offset) {
+        this.#footer.offset = offset;
+        return this;
+    }
+    /** Drawn, on as many pages as it takes */
+    complete() {
+        const { text, font, size, offset } = this.#footer;
+        let footer = null;
+        if (text) {
+            const f = font ?? this.#headerFont;
+            footer = { text, font: f.id, size: size > 0 ? size : f.getSize() };
+            if (offset >= 0) footer.offset = offset;
+        }
+        const { pages, endY } = call(this.#pdf, { op: "bigTable", ...this.#o, footer });
+        const first = this.#firstPage;
+        this.#pages = pages.map((id) => (id === first?.id ? first : new Page(this.#pdf, this.#size, pageOf, id)));
+        this.#endY = endY;
+    }
+    /** The pages the table drew on, in order, setFirstPage's first: to draw a footer on each, say */
+    getPages() {
+        return this.#pages;
+    }
+    /** Where the last row ends, on the last page */
+    getEndY() {
+        return this.#endY;
     }
 }

@@ -232,3 +232,53 @@ export declare class Image {
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page: Page): Point;
 }
+
+/**
+ * A table of any number of rows, drawn a row at a time on as many pages as it takes, its header at the top of
+ * each. Fields too long for their columns wrap. As Java's BigTable:
+ * new BigTable(pdf, headerFont, rowsFont, Letter.PORTRAIT).setTableData(header, rows).complete()
+ */
+export declare class BigTable {
+    constructor(pdf: PDF, headerFont: Font, rowsFont: Font, pageSize?: PageSize);
+    /** The header, and the rows, each an array of strings */
+    setTableData(header: readonly string[], rows: readonly (readonly string[])[]): this;
+    setLocation(x: number, y: number): this;
+    setColumnWidths(...widths: number[]): this;
+    setColumnWidthsInPercent(...percents: number[]): this;
+    /** A column's alignment, its header's and its fields', the first column 0 */
+    setTextAlignment(column: number, alignment: AlignmentValue): this;
+    /** The columns of numbers aligned to the right */
+    rightAlignNumbers(): this;
+    /** The fonts of the characters the header's font and the rows' do not have */
+    setFallbackFonts(header: Font | null, rows: Font | null): this;
+    setPadding(padding: number): this;
+    setVerticalPadding(padding: number): this;
+    /** The backdrop of the header */
+    setHeaderColor(color: ColorValue): this;
+    /** The color of every other row */
+    setShadingColor(color: ColorValue): this;
+    setBorderColor(color: ColorValue): this;
+    setBorderWidth(width: number): this;
+    setVerticalLines(on: boolean): this;
+    setTopLine(on: boolean): this;
+    setBottomMargin(margin: number): this;
+    /** The page the table starts on, at y, such as one with a title above it; the rest are new */
+    setFirstPage(page: Page, y: number): this;
+    /** Promises that every field fits its column on one line: none is measured for wrapping */
+    setFieldsFit(): this;
+    /**
+     * The footer of each page, centered at its bottom, "{page}" and "{pages}" its number and their count:
+     * "Page {page} of {pages}" in the header's font unless set; null or "" for none
+     */
+    setFooter(text: string | null, font?: Font | null): this;
+    /** The size of the footer's text, the size of its font unless set */
+    setFooterFontSize(size: number): this;
+    /** The distance from the bottom of the page to the footer's baseline, the font's ascent unless set */
+    setFooterOffset(offset: number): this;
+    /** Drawn, on as many pages as it takes */
+    complete(): void;
+    /** The pages the table drew on, in order, setFirstPage's first: to draw a footer on each, say */
+    getPages(): Page[];
+    /** Where the last row ends, on the last page */
+    getEndY(): number;
+}

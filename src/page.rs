@@ -1365,6 +1365,19 @@ impl PageRef<'_> {
         }
     }
 
+    /// An artifact of the properties, such as "/Type /Pagination /Subtype
+    /// /Footer": a running footer, which screen readers skip (Java's
+    /// addArtifactBDC)
+    pub fn add_artifact_bdc(&mut self, properties: &str) {
+        self.page.marked_content_depth += 1;
+        if self.page.artifact_depth == 0 {
+            self.page.artifact_depth = self.page.marked_content_depth;
+            self.s("/Artifact <<");
+            self.s(properties);
+            self.s(">> BDC\n");
+        }
+    }
+
     pub fn add_emc(&mut self) {
         if self.page.marked_content_depth == 0 {
             self.core.fail("AddEMC was called without a matching AddBDC or AddArtifactBMC.");

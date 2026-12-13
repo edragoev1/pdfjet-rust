@@ -128,3 +128,28 @@ fn words_in_their_colors_are_kerned_as_one_string() {
     let page = String::from_utf8_lossy(&colored).into_owned();
     assert!(page.len() > plain.len(), "the colors are not drawn");
 }
+
+#[test]
+fn a_footer_counts_the_pages_of_wrapped_rows() {
+    // Each row two lines or more in its narrow columns: the pages counted
+    // as they are drawn (each row was counted one line, and complete failed
+    // with "counted 6 pages and drew 17")
+    let mut s = Session::new(&json!({"title": "t"}), face, None, None).unwrap();
+    let font = s.call(&json!({"op": "font", "family": "Plex Sans"})).unwrap()["font"].clone();
+    let rows: Vec<_> =
+        (0..300).map(|i| json!([format!("Row {i}"), "a field long enough to wrap in its column"])).collect();
+    let drawn = s
+        .call(&json!({"op": "bigTable", "headerFont": font, "rowsFont": font, "headerSize": 10, "rowsSize": 10,
+            "header": ["Name", "Text"], "rows": rows, "columnWidths": [100, 80], "x": 30, "y": 30,
+            "footer": {"text": "Page {page} of {pages}", "font": font, "size": 10}}))
+        .unwrap();
+    assert!(drawn["pages"].as_array().unwrap().len() > 5);
+    // The columns as wide as their widest fields, with no widths given
+    let wide = s
+        .call(&json!({"op": "bigTable", "headerFont": font, "rowsFont": font, "headerSize": 10, "rowsSize": 10,
+            "header": ["Name", "Text"], "rows": [["x", "y"]], "x": 30, "y": 30}))
+        .unwrap();
+    assert_eq!(wide["pages"].as_array().unwrap().len(), 1);
+    let pdf = joined(s.complete().unwrap());
+    assert!(pdfjet::pdf_reader::read_pdf(&pdf).is_ok());
+}

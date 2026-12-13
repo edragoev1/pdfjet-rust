@@ -137,6 +137,18 @@ impl TextLine {
         self.width_of(fonts, &runes)
     }
 
+    /// The line centered at the bottom of the page, its baseline `offset`
+    /// above it, as a running footer, an artifact screen readers skip
+    /// (Java's Page.addFooter); the font's ascent is the offset Java gives
+    /// by default
+    pub fn draw_as_footer(&mut self, p: &mut PageRef, offset: f64) {
+        let width = self.get_width(p.fonts);
+        self.set_location(f(f(p.page.width - width) / 2.0), f(p.page.height - offset));
+        p.add_artifact_bdc("/Type /Pagination /Subtype /Footer");
+        self.draw_on(p);
+        p.add_emc();
+    }
+
     pub fn draw_on(&self, p: &mut PageRef) {
         if self.text.is_empty() {
             return;

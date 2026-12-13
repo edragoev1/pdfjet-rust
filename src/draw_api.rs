@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::big_table::BigTable;
 use crate::builtin_faces::{NORMAL_WIDTH, face_name};
 use crate::color_names::color_of;
 use crate::font::{FontId, f};
@@ -212,6 +213,7 @@ impl Session {
             }
             "textLine" => self.text_line(op),
             "textBlock" => self.text_block(op),
+            "bigTable" => self.big_table(op),
             "rect" => {
                 let page = self.page_of(op)?;
                 let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
@@ -321,6 +323,149 @@ impl Session {
         let page = self.page_of(op)?;
         let (x, y) = block.draw_on(&mut self.pdf.page(page));
         Ok(json!({"x": x, "y": y}))
+    }
+
+    /// A BigTable: its header and rows, the header's font and the rows'
+    /// (each at its size), the size of the pages it adds, its setters'
+    /// values; the pages it drew on and where its last row ends
+    fn big_table(&mut self, op: &Value) -> Result<Value, String> {
+        let count = self.pdf.fonts.len();
+        let font = |key: &str| -> Result<Option<FontId>, String> {
+            match op.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(v) => {
+                    let id = v.as_u64().map(|n| n as usize).filter(|&n| n < count);
+                    id.map(Some).ok_or_else(|| format!("{key}: not a font of this PDF"))
+                }
+            }
+        };
+        let f1 = font("headerFont")?.ok_or("headerFont: missing")?;
+        let f2 = font("rowsFont")?.ok_or("rowsFont: missing")?;
+        let (s1, s2) = (num(op, "headerSize", 12.0)?, num(op, "rowsSize", 12.0)?);
+        if f1 == f2 && s1 != s2 {
+            return Err("the header's font and the rows' are one font: give them the same size, or two fonts".into());
+        }
+        self.pdf.fonts[f1].size = f(s1);
+        self.pdf.fonts[f2].size = f(s2);
+        let strings = |v: &Value, what: &str| -> Result<Vec<String>, String> {
+            let bad = || format!("{what}: an array of strings");
+            v.as_array().ok_or_else(bad)?.iter().map(|s| s.as_str().map(str::to_string).ok_or_else(bad)).collect()
+        };
+        let header = strings(op.get("header").unwrap_or(&Value::Null), "header")?;
+        let rows = match op.get("rows") {
+            Some(Value::Array(rows)) => rows.iter().map(|r| strings(r, "rows")).collect::<Result<Vec<_>, _>>()?,
+            _ => return Err("rows: an array of rows, each an array of strings".into()),
+        };
+        let numbers = |key: &str| -> Result<Option<Vec<f64>>, String> {
+            match op.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .map(|n| n.as_f64().filter(|n| n.is_finite()).ok_or_else(|| format!("{key}: numbers")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Some),
+                Some(_) => Err(format!("{key}: an array of numbers")),
+            }
+        };
+        let (width, height) = (num(op, "pageWidth", 612.0)?, num(op, "pageHeight", 792.0)?);
+        let mut table = BigTable::new(f1, f2, (width, height));
+        table.set_table_rows(header, rows);
+        if flag(op, "fieldsFit")? {
+            table.set_fields_fit();
+        }
+        if let Some(widths) = numbers("columnWidths")? {
+            table.set_column_widths(&widths);
+        }
+        if let Some(percents) = numbers("columnWidthsInPercent")? {
+            table.set_column_widths_in_percent(&percents);
+        }
+        if op.get("padding").is_some() {
+            table.set_padding(num(op, "padding", 2.0)?);
+        }
+        if op.get("verticalPadding").is_some() {
+            table.set_vertical_padding(num(op, "verticalPadding", 0.0)?);
+        }
+        let some_color = |key: &str| -> Result<Option<i64>, String> {
+            match color(op, key, TRANSPARENT)? {
+                TRANSPARENT => Ok(None),
+                c => Ok(Some(c)),
+            }
+        };
+        if let Some(c) = some_color("headerColor")? {
+            table.set_header_color(c);
+        }
+        if let Some(c) = some_color("borderColor")? {
+            table.set_border_color(c);
+        }
+        if let Some(c) = some_color("shadingColor")? {
+            table.set_shading_color(c);
+        }
+        if op.get("borderWidth").is_some() {
+            table.set_border_width(num(op, "borderWidth", 0.0)?);
+        }
+        if let Some(v) = op.get("verticalLines").filter(|v| !v.is_null()) {
+            table.set_vertical_lines(v.as_bool().ok_or("verticalLines: true or false")?);
+        }
+        if let Some(v) = op.get("topLine").filter(|v| !v.is_null()) {
+            table.set_top_line(v.as_bool().ok_or("topLine: true or false")?);
+        }
+        if flag(op, "rightAlignNumbers")? {
+            table.right_align_numbers();
+        }
+        if let Some(Value::Object(columns)) = op.get("alignments") {
+            for (column, a) in columns {
+                let column: usize = column.parse().map_err(|_| "alignments: by the number of the column")?;
+                let a = match a.as_str() {
+                    Some("left") => Alignment::Left,
+                    Some("center") => Alignment::Center,
+                    Some("right") => Alignment::Right,
+                    _ => return Err("alignments: left, center or right".into()),
+                };
+                table.set_text_alignment(column, a);
+            }
+        }
+        let (fb1, fb2) = (font("headerFallbackFont")?, font("rowsFallbackFont")?);
+        if fb1.is_some() || fb2.is_some() {
+            table.set_fallback_fonts(fb1, fb2);
+        }
+        table.set_location(num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+        if op.get("bottomMargin").is_some() {
+            table.set_bottom_margin(num(op, "bottomMargin", 20.0)?);
+        }
+        if op.get("firstPage").is_some_and(|v| !v.is_null()) {
+            let id = index(op, "firstPage")?;
+            if id >= self.pdf.pages.len() {
+                return Err("firstPage: not a page of this PDF".into());
+            }
+            table.set_first_page(id, num(op, "firstPageY", 0.0)?);
+        }
+        // The footer drawn on each page as it is made, "{page}" and
+        // "{pages}" its number and their count (Java's setFooter)
+        if let Some(footer) = op.get("footer").filter(|v| !v.is_null()) {
+            let text = footer.get("text").and_then(Value::as_str).ok_or("footer.text: a string")?.to_string();
+            let font = match footer.get("font") {
+                None | Some(Value::Null) => f1,
+                Some(v) => v
+                    .as_u64()
+                    .map(|n| n as usize)
+                    .filter(|&n| n < count)
+                    .ok_or("footer.font: not a font of this PDF")?,
+            };
+            let size = num(footer, "size", s1)?;
+            let ascent = self.pdf.fonts[font].get_ascent(size);
+            let offset = num(footer, "offset", ascent)?;
+            let color = color(footer, "color", 0)?;
+            table.set_on_page(move |p, number, pages| {
+                let text = text.replace("{page}", &number.to_string()).replace("{pages}", &pages.to_string());
+                let mut line = TextLine::new(font, size, &text);
+                line.set_text_color(color);
+                line.set_decoration_color(color);
+                line.draw_as_footer(p, offset);
+            });
+        }
+        table.complete(&mut self.pdf)?;
+        let end = table.end_y(&self.pdf.fonts);
+        Ok(json!({"pages": table.get_pages(), "endY": end}))
     }
 
     /// The PDF, in its pieces

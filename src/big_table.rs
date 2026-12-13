@@ -463,9 +463,8 @@ impl<'a> BigTable<'a> {
     /// What is drawn on each page when it is made, such as its footer: the
     /// page, its number and the count of the pages, called before the
     /// table's header is drawn on it. The rows
-    /// must each be one line, as fields cut to their columns are: the pages
-    /// are counted before the first is drawn, and `complete` fails when it
-    /// drew another count.
+    /// are counted before the first is drawn, as they will be drawn, wrapped
+    /// rows and all; `complete` fails if it drew another count.
     pub fn set_on_page(&mut self, on_page: impl FnMut(&mut PageRef, usize, usize) + 'a) -> &mut Self {
         self.on_page = Some(Box::new(on_page));
         self
@@ -525,9 +524,13 @@ impl<'a> BigTable<'a> {
             return Err(format!("The table has no column {column}: it has {columns}."));
         }
         // setVertLines, as the last of the setters that call it leaves them
-        self.set_wrap_widths(pdf.fonts());
+        self.set_wrap_widths(pdf.fonts(), rows);
         if self.on_page.is_some() {
-            self.page_count = self.count_pages(pdf.fonts(), rows);
+            // The first row, which decides whether the table starts on the
+            // page set_first_page set, as the drawing below decides it
+            let first = rows.iter().map(AsRef::as_ref).find(|f| f.len() >= self.header_fields.len());
+            self.first_row = first.map(|f| f.iter().map(|s| s.as_ref().to_string()).collect());
+            self.page_count = self.count_pages(pdf, rows);
         }
         // The first page is begun at the first row, which decides whether
         // the table starts on the page set_first_page set
@@ -556,26 +559,51 @@ impl<'a> BigTable<'a> {
         Ok(())
     }
 
-    /// The pages the rows take, each one line
-    fn count_pages<R: AsRef<[S]>, S: AsRef<str>>(&self, fonts: &[Font], rows: &[R]) -> usize {
-        let limit = f(f(self.page_size.1) - self.bottom_margin);
-        let step = f(f(self.descent(fonts, self.f2) + f(2.0 * self.vertical_padding)) + self.ascent(fonts, self.f2));
+    /// The pages the rows take, as draw_wrapped_row draws them: each row as
+    /// many lines as its fields wrap to, moved to the next page when it does
+    /// not fit what is left of one, cut when it does not fit a whole page;
+    /// the first page the one set_first_page set, if the table starts on it
+    /// (13 December 2026: each row counted one line, and a footer of "Page
+    /// n of N" failed a table of wrapped rows)
+    fn count_pages<P: TablePages, R: AsRef<[S]>, S: AsRef<str>>(&self, pdf: &P, rows: &[R]) -> usize {
+        let fonts = pdf.fonts();
+        let font = self.f2;
+        let lh = f(self.ascent(fonts, font) + self.descent(fonts, font));
+        let step = f(f(self.descent(fonts, font) + f(2.0 * self.vertical_padding)) + self.ascent(fonts, font));
         let top = self.first_row_y(fonts, self.y);
-        let mut y = top;
+        let bottom = f(f(self.page_size.1) - self.bottom_margin);
+        let (mut y, mut limit) = match self.first_page {
+            Some(page) if self.starts_on_first_page(pdf) => {
+                (self.first_row_y(fonts, self.first_page_y), f(pdf.height(page) - self.bottom_margin))
+            }
+            _ => (top, bottom),
+        };
         let mut count = 1;
-        let mut new_page = false;
+        let mut start_new_page = false;
+        let mut first_row_on_page = true;
+        let mut lines = Vec::new();
         for fields in rows {
-            if fields.as_ref().len() < self.header_fields.len() {
+            let fields = fields.as_ref();
+            if fields.len() < self.header_fields.len() {
                 continue;
             }
-            if new_page {
-                count += 1;
-                y = top;
-                new_page = false;
+            if start_new_page {
+                (count, y, limit, start_new_page, first_row_on_page) = (count + 1, top, bottom, false, true);
+            }
+            let mut n = self.wrap_fields_into(fonts, fields, font, &mut lines);
+            if n > 1 && f(y + f((n - 1) as f64 * lh)) > limit && !first_row_on_page {
+                (count, y, limit) = (count + 1, top, bottom);
+            }
+            if n > 1 && f(y + f((n - 1) as f64 * lh)) > limit {
+                n = n.min(most_lines(y, limit, lh));
+            }
+            first_row_on_page = false;
+            if n > 1 {
+                y = f(y + f((n - 1) as f64 * lh));
             }
             y = f(y + step);
             if y > limit {
-                new_page = true;
+                start_new_page = true;
             }
         }
         count
@@ -687,8 +715,10 @@ impl<'a> BigTable<'a> {
     /// setWrapWidths, of the widths in points or of the percentages: the
     /// width of the text of each column, and each vertical line where the
     /// columns before it end
-    fn set_wrap_widths(&mut self, fonts: &[Font]) {
-        if let Some(widths) = &self.column_widths {
+    fn set_wrap_widths<R: AsRef<[S]>, S: AsRef<str>>(&mut self, fonts: &[Font], rows: &[R]) {
+        if self.column_widths.is_none() && self.percents.is_empty() {
+            self.set_widest_widths(fonts, rows);
+        } else if let Some(widths) = &self.column_widths {
             let n = widths.len();
             self.text_widths = vec![0.0; n];
             self.vert_lines = vec![0.0; n + 1];
@@ -724,6 +754,64 @@ impl<'a> BigTable<'a> {
         let (lines, count) = self.wrap_fields(fonts, &self.header_fields, self.f1);
         self.header_lines = lines;
         self.header_count = count;
+    }
+
+    /// Java's setWrapWidths without widths or percentages: each column as
+    /// wide as its widest field, the header's in its font and the rows' in
+    /// theirs, when they fit the page; when they do not, the columns
+    /// narrower than an equal share of what is left keep their widths, from
+    /// the narrowest, and the others share the rest equally (13 December
+    /// 2026: the table had no columns, and drew none of its fields)
+    fn set_widest_widths<R: AsRef<[S]>, S: AsRef<str>>(&mut self, fonts: &[Font], rows: &[R]) {
+        let n = self.header_fields.len();
+        let mut widths = vec![0.0f64; n];
+        let mut text = Vec::new();
+        let mut widen = |fields: &[S], m: Measure, widths: &mut Vec<f64>| {
+            for (i, field) in fields.iter().take(n).enumerate() {
+                field_text_into(field.as_ref(), &mut text);
+                widths[i] = widths[i].max(width(fonts, m, &text));
+            }
+        };
+        let header: Vec<&str> = self.header_fields.iter().map(String::as_str).collect();
+        for (i, field) in header.iter().enumerate() {
+            widths[i] = width(fonts, self.measure_of(self.f1), &field_text(field));
+        }
+        let m2 = self.measure_of(self.f2);
+        for fields in rows {
+            let fields = fields.as_ref();
+            if fields.len() >= n {
+                widen(fields, m2, &mut widths);
+            }
+        }
+        let mut text_widths = widths.clone();
+        let room = f(f(f(self.page_size.0) - f(2.0 * self.x)) - f(n as f64 * f(2.0 * self.padding)));
+        let total = widths.iter().fold(0.0, |t, &w| f(t + w));
+        if total > room {
+            // From the narrowest column, the columns as wide in their order
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&a, &b| widths[a].total_cmp(&widths[b]));
+            let (mut remaining, mut left, mut share) = (room, n, -1.0f64);
+            for i in order {
+                if share < 0.0 {
+                    let fair = f(remaining / left as f64).max(0.0);
+                    if widths[i] <= fair {
+                        remaining = f(remaining - widths[i]);
+                        left -= 1;
+                        continue;
+                    }
+                    share = fair;
+                }
+                text_widths[i] = share;
+            }
+        }
+        self.vert_lines = vec![0.0; n + 1];
+        let mut x = self.x;
+        self.vert_lines[0] = x;
+        for (i, &w) in text_widths.iter().enumerate() {
+            x = f(f(x + w) + f(2.0 * self.padding));
+            self.vert_lines[i + 1] = x;
+        }
+        self.text_widths = text_widths;
     }
 
     /// wrapFields: the lines of each field, wrapped to the width of its

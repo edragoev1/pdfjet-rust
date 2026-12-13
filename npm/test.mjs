@@ -613,9 +613,12 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         .setHighlightColors({ Everyone: Color.darkred, Pay: Color.darkgreen, Freedom: Color.blue });
     const height = english.getHeight();
     let [x, y] = english.drawOn(page);
-    y - 50 === height ? pass("draw: getHeight, the height drawOn draws") : fail("draw: getHeight", `${height}, and drawn ${y - 50}`);
+    y - 50 === height
+        ? pass("draw: getHeight, the height drawOn draws")
+        : fail("draw: getHeight", `${height}, and drawn ${y - 50}`);
     new Rect(x, y, 30, 30).setBorderColor(Color.blue).drawOn(page);
-    [x, y] = new TextBlock(font, text("greek"), { language: "el", x: 50, y: y + 30, width: 473, padding: 10 }).drawOn(page);
+    const greek = { language: "el", x: 50, y: y + 30, width: 473, padding: 10 };
+    [x, y] = new TextBlock(font, text("greek"), greek).drawOn(page);
     new TextBlock(font, text("bulgarian"))
         .setLanguage("bg")
         .setLocation(50, y + 30)
@@ -628,7 +631,10 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     const file = path.join(work, "Example_01.pdf");
     fs.writeFileSync(file, pdf.complete());
     const native = path.join(work, "Example_01-native.pdf");
-    execFileSync("cargo", ["run", "-q", "--release", "--example", "example_01", ...["english", "greek", "bulgarian"].map((n) => path.join(languages, `${n}.txt`)), native], { cwd: path.join(here, "..") });
+    const texts = ["english", "greek", "bulgarian"].map((n) => path.join(languages, `${n}.txt`));
+    execFileSync("cargo", ["run", "-q", "--release", "--example", "example_01", ...texts, native], {
+        cwd: path.join(here, ".."),
+    });
     same(fs.readFileSync(file)) === same(fs.readFileSync(native))
         ? pass("draw: Example_01, the native engine's PDF")
         : fail("draw: Example_01", "not the native engine's PDF");
@@ -641,7 +647,9 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     const mono = new Font(other, "Cascadia Mono", { weight: 600 });
     const own = new Font(other, fs.readFileSync(path.join(here, "../fonts/IBMPlexSerif/IBMPlexSerif-Regular.otf")));
     const [endX] = new TextLine(light, "AVATAR", { x: 40, y: 40 }).drawOn(p);
-    Math.abs(endX - 40 - light.stringWidth("AVATAR")) < 1e-3 ? pass("draw: a text line ends at its width") : fail("draw: a text line's end", `${endX}`);
+    Math.abs(endX - 40 - light.stringWidth("AVATAR")) < 1e-3
+        ? pass("draw: a text line ends at its width")
+        : fail("draw: a text line's end", `${endX}`);
     new TextLine(mono, "let x = 1;", { x: 40, y: 60, textColor: "#336699", underline: true }).drawOn(p);
     new TextLine(own, "Serif, a font of bytes", { x: 40, y: 80, URIAction: "https://pdfjet.com" }).drawOn(p);
     new Line(40, 90, 400, 90).setColor("navy").setWidth(1).drawOn(p);
@@ -653,7 +661,9 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     const bytes = other.complete();
     fs.writeFileSync(lines, bytes);
     const images = (Buffer.from(bytes).toString("latin1").match(/\/Subtype \/Image/g) ?? []).length;
-    images === 1 ? pass("draw: an image drawn twice, in the PDF once") : fail("draw: an image drawn twice", `${images} images`);
+    images === 1
+        ? pass("draw: an image drawn twice, in the PDF once")
+        : fail("draw: an image drawn twice", `${images} images`);
     verapdf("draw: lines, images and fonts", lines);
 
     // Refused in their words
@@ -666,16 +676,94 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         }
     };
     const q = await PDF.create({ title: "t" });
-    refusedDraw("a weight out of range", () => new Font(q, "Plex Sans", { weight: 1000 }), "a weight is from 100 to 900");
+    const untitledBig = await PDF.create({ title: "t" });
+    const plex = () => new Font(q, "Plex Sans");
+    refusedDraw("a weight out of range", () => new Font(q, "Plex Sans", { weight: 1000 }), "a weight is from 100");
     refusedDraw("a family not built in", () => new Font(q, "Plex Serif"), "is not built in: give its bytes");
     refusedDraw("Cascadia Mono italic", () => new Font(q, "Cascadia Mono", { italic: true }), "is not built in");
-    refusedDraw("a color that is not one", () => new Rect(0, 0, 1, 1).setFillColor("blurple").drawOn(new Page(q)), "fillColor: a color");
-    refusedDraw("a setting that is not one", () => new TextLine(new Font(q, "Plex Sans"), "x", { colour: 1 }), "TextLine: no setting colour");
-    refusedDraw("an alignment that is not one", () => new TextBlock(new Font(q, "Plex Sans"), "x").setTextAlignment("justify").drawOn(new Page(q)), "alignment: left, center or right");
+    const blurple = () => new Rect(0, 0, 1, 1).setFillColor("blurple").drawOn(new Page(q));
+    refusedDraw("a color that is not one", blurple, "fillColor: a color");
+    refusedDraw("a setting that is not one", () => new TextLine(plex(), "x", { colour: 1 }), "no setting colour");
+    const justified = () => new TextBlock(plex(), "x").setTextAlignment("justify").drawOn(new Page(q));
+    refusedDraw("an alignment that is not one", justified, "alignment: left, center or right");
     refusedDraw("a PDF made with new", () => new PDF(), "PDF: made by await PDF.create");
     q.complete();
     refusedDraw("a PDF completed twice", () => q.complete(), "this PDF was completed or closed");
     refusedDraw("a drawing on a completed PDF", () => new Page(q), "this PDF was completed or closed");
+    // A BigTable of 600 rows, as Example_51 of PDFjet for Java sets it, with
+    // shading, numbers on the right, a title page to start on and a footer:
+    // the same PDF as the engine's BigTable draws natively, its columns as
+    // wide as their widest fields, and again in narrow columns, its long
+    // fields wrapped onto the pages its footer counts
+    let seed = 7;
+    const next = (n) => (seed = (seed * 1103515245 + 12345) % 2 ** 31) % n;
+    const pick = (list) => list[next(list.length)];
+    const makes = ["Tesla", "Nissan", "Chevrolet", "Kia", "BMW", "Ford", "Hyundai", "Volvo", "Rivian", "Audi"];
+    const models = ["Model 3", "Leaf", "Bolt EV", "Niro", "i3", "Mustang Mach-E", "Ioniq 5", "XC40 Recharge", "R1T"];
+    const cities = ["Seattle", "Bellevue", "Redmond", "Kirkland", "Tacoma", "Olympia", "Spokane", "Everett"];
+    const types = ["Battery Electric Vehicle (BEV)", "Plug-in Hybrid Electric Vehicle (PHEV)"];
+    const header = ["VIN", "County", "City", "Year", "Make", "Model", "Type", "Range", "Price"];
+    const rows = Array.from({ length: 600 }, () => [
+        `5YJ${1000000 + next(9000000)}`, "King", pick(cities), String(2012 + next(15)), pick(makes), pick(models),
+        pick(types), String(20 + next(320)), (25000 + next(65000)).toLocaleString("en-US"),
+    ]);
+    const data = path.join(work, "ev.json");
+    fs.writeFileSync(data, JSON.stringify({ header, rows }));
+    for (const narrow of [false, true]) {
+        const name = `draw: a BigTable${narrow ? " in narrow columns" : ""}`;
+        const doc = await PDF.create({ title: "Electric vehicles" });
+        const f1 = new Font(doc, "Plex Sans", { weight: 600, size: 9 });
+        const f2 = new Font(doc, "Plex Sans", { size: 8 });
+        const first = new Page(doc, Letter.PORTRAIT);
+        new TextLine(f1, "Electric vehicles").setStructureType("H1").setFontSize(16).setLocation(20, 40).drawOn(first);
+        const table = new draw.BigTable(doc, f1, f2, Letter.PORTRAIT)
+            .setTableData(header, rows)
+            .setVerticalPadding(2)
+            .setShadingColor(0xf0f0f0)
+            .rightAlignNumbers()
+            .setLocation(20, 20)
+            .setBottomMargin(30)
+            .setFirstPage(first, 60)
+            .setFooter("Page {page} of {pages}", f2)
+            .setFooterFontSize(8);
+        if (narrow) table.setColumnWidthsInPercent(12, 6, 10, 5, 8, 6, 12, 6, 8);
+        table.complete();
+        const pages = table.getPages();
+        pages[0] === first && pages.length > 1
+            ? pass(`${name}: its pages, the first set`)
+            : fail(`${name}: its pages`, `${pages.length}`);
+        const file = path.join(work, `bigtable${narrow ? "-narrow" : ""}.pdf`);
+        fs.writeFileSync(file, doc.complete());
+        const native = path.join(work, `bigtable${narrow ? "-narrow" : ""}-native.pdf`);
+        const example = ["run", "-q", "--release", "--example", "big_table_draw", data, native];
+        execFileSync("cargo", [...example, ...(narrow ? ["narrow"] : [])], { cwd: path.join(here, "..") });
+        same(fs.readFileSync(file)) === same(fs.readFileSync(native))
+            ? pass(`${name}: the native engine's PDF`)
+            : fail(name, "not the native engine's PDF");
+        const n = String(pages.length);
+        const last = execFileSync("pdftotext", ["-f", n, "-l", n, file, "-"], { encoding: "utf8" });
+        last.includes(`Page ${n} of ${n}`)
+            ? pass(`${name}: its footer counts its ${n} pages`)
+            : fail(`${name}: its footer`, "not the count");
+        verapdf(name, file);
+    }
+    {
+        const doc = await PDF.create({ title: "No footer" });
+        const font = new Font(doc, "Plex Sans", { size: 8 });
+        new draw.BigTable(doc, font, font).setTableData(["a", "b"], [["1", "2"]]).setFooter(null).complete();
+        const bytes = doc.complete();
+        const text = path.join(work, "nofooter.pdf");
+        fs.writeFileSync(text, bytes);
+        execFileSync("pdftotext", [text, "-"], { encoding: "utf8" }).includes("Page 1 of 1")
+            ? fail("draw: a BigTable without its footer", "a footer drawn")
+            : pass("draw: a BigTable without its footer");
+    }
+    refusedDraw("a BigTable's header and rows in one font at two sizes", () => {
+        const q2font = new Font(untitledBig, "Plex Sans", { size: 9 });
+        const smaller = new Font(untitledBig, "Plex Sans", { size: 8 });
+        new draw.BigTable(untitledBig, q2font, smaller).setTableData(["a"], [["1"]]).complete();
+    }, "give them the same size, or two fonts");
+
     const untitled = await PDF.create({ title: " " });
     new Page(untitled);
     refusedDraw("a PDF with no title", () => untitled.complete(), "title");
