@@ -432,6 +432,26 @@ impl TextFrame {
         frame.get_text_bottom()
     }
 
+    /// More than the height of the first row of the paragraphs in a frame
+    /// of their own, by their fonts and sizes alone, nothing measured: the
+    /// row is on the first line of the grid, lower by whole lines only as
+    /// far as its largest text rises above the grid's, so its text ends
+    /// above the largest ascent, a line of the grid and the largest descent
+    /// of its text lines; one point more for the roundings. What
+    /// first_row_height is never more than (checked in a debug build)
+    pub(crate) fn first_row_height_at_most(fonts: &[Font], paragraphs: &[Paragraph], spacing: Option<f64>) -> f64 {
+        let spacing = spacing.map_or(1.0, |s| if s.is_nan() { 1.0 } else { f(s) }.clamp(f(0.8), 3.0));
+        let (mut ascent, mut descent, mut advance) = (0.0f64, 0.0f64, 0.0f64);
+        for line in paragraphs.iter().flat_map(|p| &p.lines) {
+            let font = &fonts[line.font];
+            ascent = ascent.max(font.get_ascent(line.font_size));
+            descent = descent.max(font.get_descent(line.font_size));
+            advance =
+                advance.max(f(f(font.get_body_height(line.font_size) + font.get_line_gap(line.font_size)) * spacing));
+        }
+        ascent + advance + descent + 1.0
+    }
+
     pub fn get_text_bottom(&self) -> f64 {
         self.text_bottom
     }
@@ -668,18 +688,30 @@ impl TextFrame {
             };
             // textOf: the token, and the space after it but when it joins the
             // next line or its space moves to it
+            // A word measured once: its run, when its font sums one, gives
+            // its width and, with the space's, the width of the two, to the
+            // bit as measuring them again would
+            let run = if token.len() <= 64 { m.run(fonts, token) } else { None };
             let add_text = |buf: &mut Vec<u32>| -> f64 {
                 let start = buf.len();
                 buf.extend_from_slice(token);
-                if !(joins_next || space_to_next) {
+                let space = !(joins_next || space_to_next);
+                if space {
                     buf.push(0x20);
                 }
-                m.width(fonts, &buf[start..])
+                match run {
+                    Some(r) if space => m.width_of(fonts, m.join(fonts, Some(r), &[0x20]), &buf[start..]),
+                    Some(r) => m.width_of(fonts, Some(r), &buf[start..]),
+                    None => m.width(fonts, &buf[start..]),
+                }
             };
             let available = f(f(self.x + self.w) - self.x_text);
             let reserved = self.join_reserved && self.token_index == 0;
             self.join_reserved = false;
-            let token_width = width_within(fonts, m, token, f(available - run_length));
+            let token_width = match run {
+                Some(r) => m.width_of(fonts, Some(r), token),
+                None => width_within(fonts, m, token, f(available - run_length)),
+            };
             let mut joined = 0.0;
             if joins_next {
                 joined = self.joined_width(fonts, pi, self.line_index, f(run_length + token_width), available);

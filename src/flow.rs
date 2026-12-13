@@ -478,9 +478,17 @@ impl<'a> Flow<'a> {
         });
         if may_break {
             // The first row as the frame places it, on the line of its grid
-            // that has room for its larger text
-            let first = TextFrame::first_row_height(&pdf.fonts, vec![paragraph.clone()], width, spacing);
-            self.ensure(first);
+            // that has room for its larger text: measured only near the
+            // bottom of the page, where it may not fit; higher up, more room
+            // than its fonts can take is enough to know (a sixth of a report)
+            let at_most = TextFrame::first_row_height_at_most(&pdf.fonts, std::slice::from_ref(&paragraph), spacing);
+            let room = f(self.bottom() - self.y);
+            // (ensure keeps nothing to a page in a measure, nor at its top)
+            if (!self.dry && !self.at_top && room < at_most) || cfg!(debug_assertions) {
+                let first = TextFrame::first_row_height(&pdf.fonts, vec![paragraph.clone()], width, spacing);
+                debug_assert!(first <= at_most, "the first row {first} is more than its most, {at_most}");
+                self.ensure(first);
+            }
         }
         let mut frame = TextFrame::new(vec![paragraph]);
         if let Some(s) = spacing {
