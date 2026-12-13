@@ -181,7 +181,10 @@ impl<'a> Measure<'a> {
         }
         let bytes = self.file(name)?;
         let id = self.pdf.add_font(bytes)?;
-        self.pdf.fonts[id].set_kern_pairs(self.pdf.kerning);
+        // A design of PDFjet Forms is kerned, as Forms draws and measures
+        // it, whatever the document's "kerning" (13 December 2026: placed
+        // unkerned, a page number at the right stood 0.22 pt from Forms')
+        self.pdf.fonts[id].set_kern_pairs(true);
         self.pdf.fonts[id].set_ligatures(self.ligatures);
         self.fonts.insert(name.to_string(), id);
         Ok(id)
@@ -357,14 +360,14 @@ fn read_images(document: &Value, low_memory: bool) -> Result<HashMap<String, cra
 }
 
 impl Drawing<'_> {
-    /// drawing.font: each font added once, kerned if the document asks
+    /// drawing.font: each font added once, kerned, as Forms draws it
     pub fn font(&mut self, pdf: &mut Pdf, name: &str) -> Result<FontId, String> {
         if let Some(&id) = self.fonts.get(name) {
             return Ok(id);
         }
         let bytes = self.files.get(name).ok_or_else(|| format!("The font {name} was not read."))?.clone();
         let id = pdf.add_font(bytes)?;
-        pdf.fonts[id].set_kern_pairs(pdf.kerning);
+        pdf.fonts[id].set_kern_pairs(true);
         self.fonts.insert(name.to_string(), id);
         Ok(id)
     }
