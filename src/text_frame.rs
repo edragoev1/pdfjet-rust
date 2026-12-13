@@ -324,9 +324,14 @@ impl TextFrame {
     /// extraAbove: how far the text line rises above the ascent of the
     /// grid's text, when it is larger than that text; text of the grid's
     /// size or smaller, inline code or a word in another font, never moves a
-    /// row
+    /// row. With set_paragraph_gap, whose rows are off the grid, it is the
+    /// difference of the two ascents for any text, less than 0 for text that
+    /// rises less: the gap is from the text itself, in any font and size
     fn extra_above(&self, fonts: &[Font], line: &TextLine) -> f64 {
         let g = self.grid_ref();
+        if self.paragraph_gap.is_some() {
+            return f(fonts[line.font].get_ascent(line.font_size) - fonts[g.font].get_ascent(g.font_size));
+        }
         if line.font_size <= g.font_size {
             return 0.0;
         }
@@ -334,9 +339,13 @@ impl TextFrame {
     }
 
     /// extraBelow: how far the text line reaches below the descent of the
-    /// grid's text, when it is larger than that text
+    /// grid's text, when it is larger than that text; with
+    /// set_paragraph_gap, the difference of the two descents for any text
     fn extra_below(&self, fonts: &[Font], line: &TextLine) -> f64 {
         let g = self.grid_ref();
+        if self.paragraph_gap.is_some() {
+            return f(fonts[line.font].get_descent(line.font_size) - fonts[g.font].get_descent(g.font_size));
+        }
         if line.font_size <= g.font_size {
             return 0.0;
         }
@@ -858,13 +867,22 @@ impl TextFrame {
     /// paragraphs that start or end a text line in it, and what the next row
     /// needs below this one
     fn place_row(&mut self, fonts: &[Font]) {
+        // The extras of the row's text: of its first text line, then the
+        // largest. With set_paragraph_gap they can be less than 0, and a row
+        // of smaller text rises less
         let (mut above, mut below, mut ascent) = (0.0f64, 0.0f64, 0.0f64);
+        let mut texts = 0;
         for part in &self.row {
             if !part.text.is_empty() {
                 let line = self.line(part.line);
-                above = above.max(self.extra_above(fonts, line));
-                below = below.max(self.extra_below(fonts, line));
+                let (a, b) = (self.extra_above(fonts, line), self.extra_below(fonts, line));
+                if texts == 0 {
+                    (above, below) = (a, b);
+                }
+                above = above.max(a);
+                below = below.max(b);
                 ascent = ascent.max(fonts[line.font].get_ascent(line.font_size));
+                texts += 1;
             }
         }
         let (index, shift) = self.place_for(fonts, above);

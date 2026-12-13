@@ -359,3 +359,39 @@ fn set_paragraph_gap_is_the_space_between_the_paragraphs() {
     let zero = f.get_descent(10.0) + f.get_ascent(10.0);
     assert!((rows[1] - rows[0] - zero).abs() < 0.01, "a negative gap: {rows:?}");
 }
+
+/// With set_paragraph_gap, the gap is from the text of the paragraphs, in any
+/// font and size: a paragraph in a font taller or deeper than the main
+/// text's, or smaller, is as far from its neighbors as the gap. It was
+/// measured from the main text's ascent and descent, so a deeper font
+/// overlapped the next paragraph at a gap of 0, and smaller text was further
+/// away (the review of 12 December 2026).
+#[test]
+fn set_paragraph_gap_is_from_the_text_in_any_font_and_size() {
+    let (mut pdf, plex) = pdf();
+    let font = |name: &str| -> Arc<[u8]> {
+        std::fs::read(format!("{}/fonts/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap().into()
+    };
+    let serif = pdf.add_font(font("IBMPlexSerif/IBMPlexSerif-Regular.otf")).unwrap();
+    let mono = pdf.add_font(font("CascadiaMono/CascadiaMono-Regular.otf")).unwrap();
+    let text = "The main text of the frame, in Plex Sans at 10 points, the most of its characters. ";
+    let main = text.repeat(3);
+    for gap in [0.0, 6.0] {
+        let mut frame = TextFrame::new(vec![
+            paragraph(TextLine::new(plex, 10.0, &main)),
+            paragraph(TextLine::new(serif, 10.0, "Plex Serif at 10")),
+            paragraph(TextLine::new(plex, 8.0, "Plex Sans at 8")),
+            paragraph(TextLine::new(mono, 10.0, "Cascadia Mono at 10")),
+            paragraph(TextLine::new(plex, 7.0, "Plex Sans at 7")),
+            paragraph(TextLine::new(plex, 10.0, text)),
+        ]);
+        frame.set_width(300.0);
+        frame.set_paragraph_gap(gap);
+        baselines(&mut pdf, &mut frame, &[10.0]);
+        let ps = &frame.paragraphs;
+        for i in 1..ps.len() {
+            let space = ps[i].y1 - ps[i - 1].y2;
+            assert!((space - gap).abs() < 0.01, "the gap above paragraph {i}: {space}, not {gap}");
+        }
+    }
+}
