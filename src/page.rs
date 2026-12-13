@@ -943,10 +943,42 @@ impl PageRef<'_> {
     }
 
     fn append_plain_glyphs(&mut self, fid: FontId, text: &[u32]) -> bool {
-        let font = &self.fonts[fid];
+        let fonts = self.fonts;
+        let font = &fonts[fid];
         let start = self.page.buf.len();
         let kern_previous = self.page.kern_previous;
-        for &c in text {
+        // Unkerned, the characters already found to be the first of their
+        // glyphs are written as they come, with one borrow of the font's
+        // glyphs for all of them, not one each: what append_glyph writes
+        let fast = self.page.kern_font != Some(fid) && !self.page.written;
+        let mut i = 0;
+        while i < text.len() {
+            if fast {
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                let mut program = font.program.borrow_mut();
+                let buf = &mut self.page.buf;
+                while let Some(&c) = text.get(i) {
+                    let k = c.wrapping_sub(0x20) as usize;
+                    let plain = if c < PLAIN_END { font.plain_gid.get(k).copied().unwrap_or(0) } else { 0 };
+                    if plain == 0 || program.plain_checked[k] != 1 {
+                        break;
+                    }
+                    program.add(plain as i64);
+                    let g = plain;
+                    buf.extend_from_slice(&[
+                        HEX[(g >> 12) as usize],
+                        HEX[(g >> 8 & 15) as usize],
+                        HEX[(g >> 4 & 15) as usize],
+                        HEX[(g & 15) as usize],
+                    ]);
+                    i += 1;
+                }
+                if i == text.len() {
+                    break;
+                }
+            }
+            let c = text[i];
+            i += 1;
             // Latin, Greek and Cyrillic from plain_gid, the glyph drawn_glyph
             // gives, once the character was found to be the first of its
             // glyph: a font may give two characters one glyph

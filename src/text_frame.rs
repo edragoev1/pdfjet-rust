@@ -15,8 +15,8 @@
 
 use crate::font::{Font, TextRun, f, string_width_fb};
 use crate::line_breaking::{
-    cjk_line_end, is_ascii_whitespace, is_cjk, is_leading_vowel, soft_hyphen_break_at, split_on_whitespace,
-    stays_with_previous,
+    IDEOGRAPHIC_SPACE, cjk_line_end, is_ascii_whitespace, is_cjk, is_leading_vowel, soft_hyphen_break_at,
+    split_on_whitespace, stays_with_previous,
 };
 use crate::markup::{runes_of, str_of};
 use crate::page::PageRef;
@@ -75,6 +75,55 @@ impl Measure {
     }
 }
 
+/// The tokens of a text line: its characters once, and where each token
+/// is in them, none copied out of them
+struct Tokens {
+    text: Vec<u32>,
+    spans: Vec<(usize, usize)>,
+}
+
+impl Tokens {
+    fn len(&self) -> usize {
+        self.spans.len()
+    }
+
+    fn get(&self, i: usize) -> &[u32] {
+        let (s, e) = self.spans[i];
+        &self.text[s..e]
+    }
+
+    /// The tokens given each on its own, joined in one text
+    fn of(list: Vec<Vec<u32>>) -> Tokens {
+        let mut text = Vec::with_capacity(list.iter().map(Vec::len).sum());
+        let mut spans = Vec::with_capacity(list.len());
+        for t in list {
+            spans.push((text.len(), text.len() + t.len()));
+            text.extend_from_slice(&t);
+        }
+        Tokens { text, spans }
+    }
+
+    /// The words of the text at its ASCII white space, as
+    /// split_on_whitespace splits a text of no ideographic space
+    fn words(text: Vec<u32>) -> Tokens {
+        let mut spans = Vec::new();
+        let mut start = None;
+        for (i, &c) in text.iter().enumerate() {
+            if is_ascii_whitespace(c) {
+                if let Some(s) = start.take() {
+                    spans.push((s, i));
+                }
+            } else if start.is_none() {
+                start = Some(i);
+            }
+        }
+        if let Some(s) = start {
+            spans.push((s, text.len()));
+        }
+        Tokens { text, spans }
+    }
+}
+
 /// The text of a row's part, the space after it, as a line's
 fn with_space(text: &[u32]) -> Vec<u32> {
     let mut t = Vec::with_capacity(text.len() + 1);
@@ -130,7 +179,7 @@ pub struct TextFrame {
     // them while measuring copies no text; and where the token being drawn
     // goes on from, when a row took its head (a long word over many rows:
     // copying its rest for each took time that grew with the square of it)
-    tokens: Option<Vec<Rc<[u32]>>>,
+    tokens: Option<Rc<Tokens>>,
     token_start: usize,
     token_index: usize,
     element_paragraph: Option<usize>,
@@ -542,7 +591,7 @@ impl TextFrame {
                         p.x_text = x_text;
                         p.y_text = y_text;
                     }
-                    self.tokens = Some(self.tokenize(fonts, lr).into_iter().map(Rc::from).collect());
+                    self.tokens = Some(Rc::new(self.tokenize(fonts, lr)));
                     self.token_index = 0;
                     self.token_start = 0;
                 }
@@ -674,7 +723,8 @@ impl TextFrame {
             let space_to_next = last && space_moves;
             let leading = self.leading_space && self.token_index == 0 && self.x_text > self.x;
             self.leading_space = false;
-            let shared = self.tokens.as_ref().unwrap()[self.token_index].clone();
+            let tokens = self.tokens.clone().unwrap();
+            let shared = tokens.get(self.token_index);
             let with_space: Vec<u32>;
             let token: &[u32] = if leading {
                 let t = &shared[self.token_start..];
@@ -832,13 +882,22 @@ impl TextFrame {
         }
         let paragraph = &self.paragraphs[self.row[0].paragraph];
         let alignment = if paragraph.explicit_alignment { paragraph.alignment } else { ParagraphAlignment::Left };
-        let last = self.row.last().unwrap();
-        let trimmed = last.text.len() - last.text.iter().rev().take_while(|&&c| c == 0x20).count();
-        let row_width = f(f(last.x + Measure::of(self.line(last.line)).width(fonts, &last.text[..trimmed])) - self.x);
+        // The width of the row, its spaces at the end left out: measured
+        // only for a row aligned right or centered, which it moves
+        let row_width = || {
+            let last = self.row.last().unwrap();
+            let trimmed = last.text.len() - last.text.iter().rev().take_while(|&&c| c == 0x20).count();
+            f(f(last.x + Measure::of(self.line(last.line)).width(fonts, &last.text[..trimmed])) - self.x)
+        };
         if alignment == ParagraphAlignment::Justify && !last_row_of_paragraph {
             self.draw_justified_row(fonts, page, end_space);
         } else {
             let mut shift = 0.0;
+            let row_width = if matches!(alignment, ParagraphAlignment::Right | ParagraphAlignment::Center) {
+                row_width()
+            } else {
+                0.0
+            };
             if alignment == ParagraphAlignment::Right {
                 shift = f(self.w - row_width);
             } else if alignment == ParagraphAlignment::Center {
@@ -1123,14 +1182,17 @@ impl TextFrame {
     /// tokenize: the words of the text line, at its white space, or at its
     /// runs of spaces kept, for code; CJK text in pieces each as wide as
     /// the frame, ended where a line may end
-    fn tokenize(&self, fonts: &[Font], lr: LineRef) -> Vec<Vec<u32>> {
+    fn tokenize(&self, fonts: &[Font], lr: LineRef) -> Tokens {
         let line = self.line(lr);
         let text = runes_of(&line.text);
         if !is_cjk(&text) {
             if line.keep_spaces && line.text.contains("  ") {
-                return split_keeping_spaces(&text);
+                return Tokens::of(split_keeping_spaces(&text));
             }
-            return split_on_whitespace(&text);
+            if !text.contains(&IDEOGRAPHIC_SPACE) {
+                return Tokens::words(text);
+            }
+            return Tokens::of(split_on_whitespace(&text));
         }
         // The spaces at the end are left out, as split_on_whitespace leaves
         // them out of other text: each token is drawn with a space after it,
@@ -1168,7 +1230,7 @@ impl TextFrame {
         if !trim_end(&buf).is_empty() {
             list.push(buf);
         }
-        list
+        Tokens::of(list)
     }
 }
 
