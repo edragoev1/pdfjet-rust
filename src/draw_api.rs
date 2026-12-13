@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::barcode::{BAR_HEIGHT, Kind, digits_size, draw_linear, linear, linear_height};
 use crate::big_table::BigTable;
 use crate::builtin_faces::{NORMAL_WIDTH, face_name};
 use crate::color_names::color_of;
@@ -18,6 +19,7 @@ use crate::font::{FontId, f};
 use crate::image::Image;
 use crate::page::{TRANSPARENT, color_to_rgb};
 use crate::pdf::{Compliance, Pdf, PdfOptions, Pieces};
+use crate::qrcode::{LEVEL_H, LEVEL_L, LEVEL_M, LEVEL_Q, draw_qr_code_in, qr_modules};
 use crate::rect::draw_rect_on;
 use crate::text_block::{Alignment, TextBlock};
 use crate::text_line::TextLine;
@@ -214,6 +216,7 @@ impl Session {
             "textLine" => self.text_line(op),
             "textBlock" => self.text_block(op),
             "bigTable" => self.big_table(op),
+            "barcode" => self.barcode(op),
             "rect" => {
                 let page = self.page_of(op)?;
                 let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
@@ -259,6 +262,71 @@ impl Session {
             }
             other => Err(format!("op: not one, {other:?}")),
         }
+    }
+
+    /// A barcode, as Java's Barcode and QRCode: type "ean13", "upca",
+    /// "code128" or "qr"; its top left at x and y; moduleLength (0.75, a
+    /// QR code's 2); a bar code's bars barHeightFactor modules tall (50),
+    /// its digits under them in the font, if any, sized to the module (10
+    /// points at 0.75); a QR code's errorCorrection L, M (unless given), Q
+    /// or H; color; and its altDescription, which it needs: what it holds.
+    /// Returns the bottom right of what it drew
+    fn barcode(&mut self, op: &Value) -> Result<Value, String> {
+        let page = self.page_of(op)?;
+        let content = text(op, "text")?;
+        if content.is_empty() {
+            return Err("text: a barcode needs its text".into());
+        }
+        let alt = text(op, "altDescription")?;
+        if alt.trim().is_empty() {
+            return Err("altDescription: a barcode needs one, what it holds, for a screen reader".into());
+        }
+        let kind = match text(op, "type")? {
+            "qr" => None,
+            "ean13" => Some(Kind::Ean13),
+            "upca" => Some(Kind::UpcA),
+            "code128" => Some(Kind::Code128),
+            _ => return Err("type: ean13, upca, code128 or qr".into()),
+        };
+        let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+        let module = num(op, "moduleLength", if kind.is_some() { 0.75 } else { 2.0 })?;
+        if module <= 0.0 {
+            return Err("moduleLength: points, more than 0".into());
+        }
+        let ink = color(op, "color", 0)?;
+        let ink = if ink == TRANSPARENT { 0 } else { ink };
+        let Some(kind) = kind else {
+            let level = match text(op, "errorCorrection")? {
+                "" | "M" => LEVEL_M,
+                "L" => LEVEL_L,
+                "Q" => LEVEL_Q,
+                "H" => LEVEL_H,
+                _ => return Err("errorCorrection: L, M, Q or H".into()),
+            };
+            let size = f(f(module) * qr_modules(content, level)?.len() as f64);
+            draw_qr_code_in(&mut self.pdf.page(page), content, x, y, module, alt, level, ink)?;
+            return Ok(json!({"x": f(f(x) + size), "y": f(f(y) + size)}));
+        };
+        if op.get("errorCorrection").is_some_and(|v| !v.is_null()) {
+            return Err("errorCorrection: a QR code's, and this barcode is not one".into());
+        }
+        let code = linear(kind, content)?;
+        let factor = num(op, "barHeightFactor", BAR_HEIGHT)?;
+        if factor <= 0.0 {
+            return Err("barHeightFactor: more than 0".into());
+        }
+        let (module, h) = (f(module), f(f(module) * f(factor)));
+        let digits = match op.get("font") {
+            None | Some(Value::Null) => None,
+            Some(_) => {
+                let font = self.font_of(op)?;
+                Some((font, digits_size(kind, &code, module, &self.pdf.fonts[font])))
+            }
+        };
+        let height = linear_height(&code, module, h, digits.map(|(font, size)| (&self.pdf.fonts[font], size)));
+        let (x, y) = (f(x), f(y));
+        let (_, right) = draw_linear(&mut self.pdf.page(page), &code, x, y, module, h, digits, ink, alt);
+        Ok(json!({"x": right, "y": f(y + height)}))
     }
 
     fn text_line(&mut self, op: &Value) -> Result<Value, String> {

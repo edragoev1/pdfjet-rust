@@ -758,6 +758,61 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
             ? fail("draw: a BigTable without its footer", "a footer drawn")
             : pass("draw: a BigTable without its footer");
     }
+    {
+        // Barcodes, as examples/barcodes_draw.rs draws them with the engine's
+        // own functions: the same PDF
+        const name = "draw: barcodes and a QR code";
+        const doc = await PDF.create({ title: "Barcodes" });
+        const font = new Font(doc, "Plex Sans");
+        const page = new Page(doc, Letter.PORTRAIT);
+        const codes = [
+            [draw.Barcode.EAN_13, "012345678901", 50, 50, 0.75, 50, true, 0],
+            [draw.Barcode.UPC_A, "01234567890", 250, 50, 1, 50, true, 0],
+            [draw.Barcode.CODE_128, "PDFjet 9.2.7", 50, 200, 1, 40, true, 0],
+            [draw.Barcode.CODE_128, "Hello, World!", 300, 200, 0.75, 80, false, "navy"],
+        ];
+        let ends = [];
+        for (const [type, text, x, y, module, factor, digits, color] of codes) {
+            const code = new draw.Barcode(type, text).setLocation(x, y).setModuleLength(module)
+                .setBarHeightFactor(factor).setModuleColor(color).setAltDescription(text);
+            if (digits) code.setFont(font);
+            ends.push(code.drawOn(page));
+        }
+        ends.push(new draw.QRCode("https://pdfjet.com", draw.ErrorCorrectionLevel.H).setLocation(50, 350)
+            .setModuleLength(3).setModuleColor(0x000080).setAltDescription("pdfjet.com").drawOn(page));
+        const [qx, qy] = ends[4];
+        qx > 50 && qx - 50 === qy - 350 && ends[3][1] === 260
+            ? pass(`${name}: their bottom right corners`)
+            : fail(`${name}: their corners`, JSON.stringify(ends));
+        const file = path.join(work, "barcodes.pdf");
+        fs.writeFileSync(file, doc.complete());
+        const native = path.join(work, "barcodes-native.pdf");
+        execFileSync("cargo", ["run", "-q", "--release", "--example", "barcodes_draw", native], {
+            cwd: path.join(here, ".."),
+        });
+        same(fs.readFileSync(file)) === same(fs.readFileSync(native))
+            ? pass(`${name}: the native engine's PDF`)
+            : fail(name, "not the native engine's PDF");
+        verapdf(name, file);
+    }
+    const qb = await PDF.create({ title: "t" });
+    const bars = (type, text) => new draw.Barcode(type, text).setAltDescription("a code");
+    refusedDraw("a barcode without its alt description", () => {
+        new draw.Barcode(draw.Barcode.CODE_128, "x").drawOn(new Page(qb));
+    }, "a barcode needs one");
+    refusedDraw("an EAN-13 of a wrong check digit", () => {
+        bars(draw.Barcode.EAN_13, "0123456789019").drawOn(new Page(qb));
+    }, "the check digit of 0123456789019 is 2");
+    refusedDraw("a UPC-A of letters", () => bars(draw.Barcode.UPC_A, "abc").drawOn(new Page(qb)), "11 digits");
+    refusedDraw("a QR code's error correction that is not one", () => {
+        new draw.QRCode("x", "X").setAltDescription("x").drawOn(new Page(qb));
+    }, "errorCorrection: L, M, Q or H");
+    try {
+        new draw.Barcode("ean8", "1234567");
+        fail("draw refuses a barcode type that is not one", "drawn");
+    } catch (e) {
+        e instanceof TypeError ? pass("draw refuses a barcode type that is not one") : fail("barcode type", e.message);
+    }
     refusedDraw("a BigTable's header and rows in one font at two sizes", () => {
         const q2font = new Font(untitledBig, "Plex Sans", { size: 9 });
         const smaller = new Font(untitledBig, "Plex Sans", { size: 8 });

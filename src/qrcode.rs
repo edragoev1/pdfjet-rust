@@ -752,6 +752,21 @@ pub fn draw_qr_code(
     alt: &str,
     level: u32,
 ) -> Result<(), String> {
+    draw_qr_code_in(page, text, x_in, y_in, module_length, alt, level, 0x000000)
+}
+
+/// draw_qr_code, its modules in the color, as 0xRRGGBB
+#[allow(clippy::too_many_arguments)]
+pub fn draw_qr_code_in(
+    page: &mut crate::page::PageRef,
+    text: &str,
+    x_in: f64,
+    y_in: f64,
+    module_length: f64,
+    alt: &str,
+    level: u32,
+    color: i64,
+) -> Result<(), String> {
     use crate::font::f;
     let modules = qr_modules(text, level)?;
     let count = modules.len();
@@ -764,7 +779,7 @@ pub fn draw_qr_code(
         page.add_artifact_bmc();
     }
     page.save_graphics_state();
-    page.set_brush_color(0x000000);
+    page.set_brush_color(color);
     for (row, r) in modules.iter().enumerate() {
         let mut col = 0;
         while col < count {

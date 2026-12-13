@@ -1,7 +1,11 @@
 //! The bars of a one-dimensional barcode, as pdfjet draws them,
 //! for PDFjet's JSON (flow.rs): EAN-13, UPC-A and Code 128. Each is worked
 //! out in modules here, the bars and where the digits under them go, and
-//! drawn by the flow at the module length it chooses.
+//! drawn by the flow at the module length it chooses, and by the drawing
+//! API's Barcode (draw_api.rs) at the one set.
+
+use crate::font::{Font, FontId, f, runes_of};
+use crate::page::{PageRef, color_to_rgb};
 
 /// The kinds of PDFjet's JSON
 #[derive(Clone, Copy, PartialEq)]
@@ -36,6 +40,80 @@ pub struct Linear {
 pub const LONG_BARS: f64 = 5.0;
 /// The height of the bars, in modules: the default bar height factor
 pub const BAR_HEIGHT: f64 = 50.0;
+
+/// The size of the digits under the bars at the module length: 10 points
+/// at 0.75; for EAN-13 and UPC-A, no larger than each group fits between
+/// its guards, a module of room on each side, as GS1 prints them
+pub fn digits_size(kind: Kind, code: &Linear, module: f64, font: &Font) -> f64 {
+    let mut size = f(module * f(40.0 / 3.0));
+    if kind != Kind::Code128 {
+        for (piece, place) in &code.text {
+            if let Place::Centered(a, b) = place {
+                let one = font.string_width(1.0, &runes_of(piece));
+                size = size.min(f(f(f(*b - *a - 2.0) * module) / one));
+            }
+        }
+    }
+    size
+}
+
+/// The height of the barcode: its bars, h tall, the long ones longer, and
+/// the digits under them in the font at the size, if any
+pub fn linear_height(code: &Linear, module: f64, h: f64, digits: Option<(&Font, f64)>) -> f64 {
+    let long = f(h + f(module * LONG_BARS));
+    let bars = if code.bars.iter().any(|b| b.2) { long } else { h };
+    match digits {
+        Some((font, size)) => f(f(h + font.get_body_height(size)) + font.get_descent(size)).max(bars),
+        None => bars,
+    }
+}
+
+/// Draws the barcode, its first bar at x and its top at y, the bars h tall,
+/// in the color, with the digits under them in the font at the size, if
+/// any: one Figure of the alt, bars and digits. Returns the left and the
+/// right of what it drew, the digits beside the bars included
+#[allow(clippy::too_many_arguments)]
+pub fn draw_linear(
+    p: &mut PageRef,
+    code: &Linear,
+    x: f64,
+    y: f64,
+    module: f64,
+    h: f64,
+    digits: Option<(FontId, f64)>,
+    color: i64,
+    alt: &str,
+) -> (f64, f64) {
+    let long = f(h + f(module * LONG_BARS));
+    let height = linear_height(code, module, h, digits.map(|(font, size)| (&p.fonts[font], size)));
+    p.add_bdc("Figure", "", "", alt);
+    p.save_graphics_state();
+    p.set_brush_color(color);
+    for (at, w, is_long) in &code.bars {
+        p.fill_rect(f(x + f(*at as f64 * module)), y, f(*w as f64 * module), if *is_long { long } else { h });
+    }
+    p.restore_graphics_state();
+    let (mut left, mut right) = (x, f(x + f(code.modules as f64 * module)));
+    if let Some((font, size)) = digits {
+        let baseline = f(f(y + h) + p.fonts[font].get_body_height(size));
+        let space = p.fonts[font].string_width(size, &[0x20]);
+        for (piece, place) in &code.text {
+            let runes = runes_of(piece);
+            let w = p.fonts[font].string_width(size, &runes);
+            let tx = match place {
+                Place::Centered(a, b) => f(f(x + f(*a * module)) + f(f(f(f(*b - *a) * module) - w) / 2.0)),
+                Place::EndsAt(a) => f(f(f(x + f(*a * module)) - space) - w),
+                Place::StartsAt(a) => f(f(x + f(*a * module)) + space),
+            };
+            left = left.min(tx);
+            right = right.max(f(tx + w));
+            p.draw_string_using_fallback_font(font, font, size, &runes, tx, baseline, color_to_rgb(color));
+        }
+    }
+    p.set_figure_bounding_box(left, y, f(right - left), height);
+    p.add_emc();
+    (left, right)
+}
 
 /// The bars and the text of the barcode, or why it cannot be one
 pub fn linear(kind: Kind, text: &str) -> Result<Linear, String> {

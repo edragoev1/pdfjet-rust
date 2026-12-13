@@ -234,6 +234,51 @@ export declare class Image {
 }
 
 /**
+ * A barcode of bars, as Java's Barcode: new Barcode(Barcode.EAN_13, "0123456789012"). Barcode.UPC_A takes
+ * 12 digits (or 11, the check digit added), EAN_13 13 (or 12), CODE_128 text of characters up to U+00FF
+ */
+export declare class Barcode {
+    static readonly EAN_13: "ean13";
+    static readonly UPC_A: "upca";
+    static readonly CODE_128: "code128";
+    constructor(type: "ean13" | "upca" | "code128", text: string);
+    /** Its top left corner */
+    setLocation(x: number, y: number): this;
+    getLocation(): Point;
+    /** The width of its narrowest bar, in points: 0.75 unless set */
+    setModuleLength(moduleLength: number): this;
+    /** The height of its bars, in modules: 50 unless set */
+    setBarHeightFactor(barHeightFactor: number): this;
+    /** The color of its bars and of its text: black unless set; a dark one, which scanners read */
+    setModuleColor(color: ColorValue): this;
+    /** The font of the text under its bars, sized to the module; none unless set */
+    setFont(font: Font | null): this;
+    /** What it holds, for screen readers: it needs one */
+    setAltDescription(text: string): this;
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page: Page): Point;
+}
+
+/** QR code error correction, the share of it that may be lost and still read: L 7%, M 15%, Q 25%, H 30% */
+export declare const ErrorCorrectionLevel: { readonly L: "L"; readonly M: "M"; readonly Q: "Q"; readonly H: "H" };
+export type ErrorCorrectionLevelValue = "L" | "M" | "Q" | "H";
+
+/** A QR code, as Java's: new QRCode("https://pdfjet.com", ErrorCorrectionLevel.M) */
+export declare class QRCode {
+    constructor(text: string, errorCorrectionLevel?: ErrorCorrectionLevelValue);
+    /** Its top left corner */
+    setLocation(x: number, y: number): this;
+    /** The side of each of its squares, in points: 2 unless set */
+    setModuleLength(moduleLength: number): this;
+    /** The color of its squares: black unless set; a dark one, which scanners read */
+    setModuleColor(color: ColorValue): this;
+    /** What it holds, for screen readers: it needs one */
+    setAltDescription(text: string): this;
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page: Page): Point;
+}
+
+/**
  * A table of any number of rows, drawn a row at a time on as many pages as it takes, its header at the top of
  * each. Fields too long for their columns wrap. As Java's BigTable:
  * new BigTable(pdf, headerFont, rowsFont, Letter.PORTRAIT).setTableData(header, rows).complete()

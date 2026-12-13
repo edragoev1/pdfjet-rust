@@ -18,7 +18,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use crate::bar_chart::{BarChart, ChartFonts, Highlight};
-use crate::barcode::{BAR_HEIGHT, Kind, LONG_BARS, Place, linear};
+use crate::barcode::{BAR_HEIGHT, Kind, digits_size, draw_linear, linear, linear_height};
 use crate::bidi::{is_right_to_left_paragraph, reorder_visually_origins};
 use crate::big_table::{BigTable, TablePages};
 use crate::builtin_faces::{NORMAL_WIDTH, face_name};
@@ -32,7 +32,7 @@ use crate::markdown::{
 use crate::markdown_parser::{MAX_TABLE_COLUMNS, MarkdownBlock, MarkdownKind, MarkdownParser, MarkdownTask};
 use crate::markup::markup_runs;
 use crate::page::to_utf16_hex;
-use crate::page::{Page, PageRef, ROUND_CAP, ROUND_JOIN, color_to_rgb};
+use crate::page::{Page, PageRef, ROUND_CAP, ROUND_JOIN};
 use crate::paragraph::{Paragraph, ParagraphAlignment};
 use crate::pdf::link_annotation;
 use crate::pdf::{Compliance, ElemId, PageId, Pdf, PdfOptions, Pieces};
@@ -1899,28 +1899,17 @@ impl<'a> Flow<'a> {
             module = f(width / all);
         }
         let font = self.face(pdf, &Look { bold: false, italic: false, ..self.body.clone() })?;
+        let size = digits_size(kind, &code, module, &pdf.fonts[font]);
         let (size, h) = if kind == Kind::Code128 {
             // ISO/IEC 15417: bars 15% of the symbol's length, 6.35 mm at
             // least; the text the body's size at most, smaller with the bars
             let length = f(modules * module);
-            (f(f(module * f(40.0 / 3.0)).min(self.body.size)), f(length * 0.15).max(f(6.35 / 25.4 * 72.0)))
+            (size.min(self.body.size), f(length * 0.15).max(f(6.35 / 25.4 * 72.0)))
         } else {
-            // EAN-13 and UPC-A: the digits as large as each group fits
-            // between its guards, a module of room on each side, as GS1
-            // prints them; the bars 50 modules high
-            let mut size = f(module * f(40.0 / 3.0));
-            for (piece, place) in &code.text {
-                if let Place::Centered(a, b) = place {
-                    let one = pdf.fonts[font].string_width(1.0, &runes_of(piece));
-                    size = size.min(f(f(f(*b - *a - 2.0) * module) / one));
-                }
-            }
+            // EAN-13 and UPC-A: the bars 50 modules high
             (size, f(module * BAR_HEIGHT))
         };
-        let long = f(h + f(module * LONG_BARS));
-        let has_long = code.bars.iter().any(|b| b.2);
-        let height = f(f(h + pdf.fonts[font].get_body_height(size)) + pdf.fonts[font].get_descent(size))
-            .max(if has_long { long } else { h });
+        let height = linear_height(&code, module, h, Some((&pdf.fonts[font], size)));
         self.gap(f(self.body.size * 0.75));
         if may_break {
             self.ensure(height);
@@ -1929,31 +1918,8 @@ impl<'a> Flow<'a> {
             // The box of the quiet zones and the bars, aligned
             let bx = f(Self::image_x(el, x, width, f(module * all)) + f(module * ql));
             let y = self.y;
-            let baseline = f(f(y + h) + pdf.fonts[font].get_body_height(size));
-            let space = pdf.fonts[font].string_width(size, &[0x20]);
             let mut p = Self::p(pdf, &mut self.pages, self.page);
-            p.add_bdc("Figure", "", "", alt);
-            p.save_graphics_state();
-            p.set_brush_color(0x000000);
-            for (at, w, is_long) in &code.bars {
-                p.fill_rect(f(bx + f(*at as f64 * module)), y, f(*w as f64 * module), if *is_long { long } else { h });
-            }
-            p.restore_graphics_state();
-            let (mut left, mut right) = (bx, f(bx + f(modules * module)));
-            for (piece, place) in &code.text {
-                let runes = runes_of(piece);
-                let w = p.fonts[font].string_width(size, &runes);
-                let tx = match place {
-                    Place::Centered(a, b) => f(f(bx + f(*a * module)) + f(f(f(f(*b - *a) * module) - w) / 2.0)),
-                    Place::EndsAt(a) => f(f(f(bx + f(*a * module)) - space) - w),
-                    Place::StartsAt(a) => f(f(bx + f(*a * module)) + space),
-                };
-                left = left.min(tx);
-                right = right.max(f(tx + w));
-                p.draw_string_using_fallback_font(font, font, size, &runes, tx, baseline, color_to_rgb(0x000000));
-            }
-            p.set_figure_bounding_box(left, y, f(right - left), height);
-            p.add_emc();
+            draw_linear(&mut p, &code, bx, y, module, h, Some((font, size)), 0x000000, alt);
         }
         self.y = f(self.y + height);
         self.at_top = false;

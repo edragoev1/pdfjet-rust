@@ -659,6 +659,98 @@ export class Image {
 }
 
 /**
+ * A barcode of bars, as Java's Barcode: new Barcode(Barcode.EAN_13, "0123456789012"). Barcode.UPC_A takes
+ * 12 digits (or 11, the check digit added), EAN_13 13 (or 12), CODE_128 text of characters up to U+00FF
+ */
+export class Barcode {
+    static EAN_13 = "ean13";
+    static UPC_A = "upca";
+    static CODE_128 = "code128";
+    #o;
+    #font = null;
+    constructor(type, text) {
+        if (![Barcode.EAN_13, Barcode.UPC_A, Barcode.CODE_128].includes(type)) {
+            throw new TypeError("Barcode: Barcode.EAN_13, Barcode.UPC_A or Barcode.CODE_128");
+        }
+        this.#o = { type, text: String(text), x: 0, y: 0 };
+    }
+    /** Its top left corner */
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    getLocation() {
+        return [this.#o.x, this.#o.y];
+    }
+    /** The width of its narrowest bar, in points: 0.75 unless set */
+    setModuleLength(moduleLength) {
+        this.#o.moduleLength = moduleLength;
+        return this;
+    }
+    /** The height of its bars, in modules: 50 unless set */
+    setBarHeightFactor(barHeightFactor) {
+        this.#o.barHeightFactor = barHeightFactor;
+        return this;
+    }
+    /** The color of its bars and of its text: black unless set; a dark one, which scanners read */
+    setModuleColor(color) {
+        this.#o.color = color;
+        return this;
+    }
+    /** The font of the text under its bars, sized to the module; none unless set */
+    setFont(font) {
+        this.#font = font == null ? null : fontOf(font, "setFont");
+        return this;
+    }
+    /** What it holds, for screen readers: it needs one */
+    setAltDescription(text) {
+        this.#o.altDescription = text;
+        return this;
+    }
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page) {
+        return page.draw({ op: "barcode", ...this.#o, font: this.#font?.id });
+    }
+}
+
+/** QR code error correction, the share of it that may be lost and still read: L 7%, M 15%, Q 25%, H 30% */
+export const ErrorCorrectionLevel = Object.freeze({ L: "L", M: "M", Q: "Q", H: "H" });
+
+/** A QR code, as Java's: new QRCode("https://pdfjet.com", ErrorCorrectionLevel.M) */
+export class QRCode {
+    #o;
+    constructor(text, errorCorrectionLevel = ErrorCorrectionLevel.M) {
+        this.#o = { type: "qr", text: String(text), errorCorrection: errorCorrectionLevel, x: 0, y: 0 };
+    }
+    /** Its top left corner */
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    /** The side of each of its squares, in points: 2 unless set */
+    setModuleLength(moduleLength) {
+        this.#o.moduleLength = moduleLength;
+        return this;
+    }
+    /** The color of its squares: black unless set; a dark one, which scanners read */
+    setModuleColor(color) {
+        this.#o.color = color;
+        return this;
+    }
+    /** What it holds, for screen readers: it needs one */
+    setAltDescription(text) {
+        this.#o.altDescription = text;
+        return this;
+    }
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page) {
+        return page.draw({ op: "barcode", ...this.#o });
+    }
+}
+
+/**
  * A table of any number of rows, drawn a row at a time on as many pages as it takes, its header at the top of
  * each: new BigTable(pdf, headerFont, rowsFont, Letter.PORTRAIT), setTableData(header, rows), complete().
  * Fields too long for their columns wrap.
