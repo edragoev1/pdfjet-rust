@@ -538,13 +538,19 @@ struct StreamParts<'a> {
 
 /// A deflate stream fed as it goes, at an image's level, and whether every
 /// byte pushed was one value
-/// The level a PNG's decoded samples are compressed at: 7, not the pages'
-/// 5. zlib-rs's levels 4 to 6 are zlib-ng's "medium" strategy, which packs
-/// smooth samples (a screenshot's 16-bit gradients) about half as well:
-/// 1920x1080 of them 75.8 KB at 5, 37.8 KB at 7, in 28 ms where 5 took 10
-/// (2 December 2026). The compressed bytes change with the level, the
-/// samples they decode to do not.
-const IMAGE_LEVEL: u32 = 7;
+/// The level a PNG's decoded samples are compressed at: 5, and 7 for an
+/// image of a million pixels or more. zlib-rs's levels 4 to 6 are
+/// zlib-ng's "medium" strategy, which packs some large screenshots much
+/// less well: 1920x1080 of 16-bit gradients 75.8 KB at 5, 37.8 KB at 7, in
+/// 28 ms where 5 took 10 (2 December 2026); a 6.6 megapixel screenshot
+/// 118 KB at 5, 78 KB at 7. Smaller images, 36 PNGs of every depth and
+/// color and smooth gradients of 320x200 and 800x600, were within 2% at 5
+/// of their size at 7, and 20 to 40% faster: the fair test's invoice, its
+/// logo with an alpha, 1.50 ms to 1.21 (13 December 2026). The compressed
+/// bytes change with the level, the samples they decode to do not.
+fn image_level(w: usize, h: usize) -> u32 {
+    if w.saturating_mul(h) >= 1_000_000 { 7 } else { 5 }
+}
 
 struct Deflater {
     encoder: flate2::write::ZlibEncoder<Vec<u8>>,
@@ -553,9 +559,9 @@ struct Deflater {
 }
 
 impl Deflater {
-    fn new() -> Deflater {
+    fn new(level: u32) -> Deflater {
         Deflater {
-            encoder: flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(IMAGE_LEVEL)),
+            encoder: flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(level)),
             pushed: 0,
             same: -1,
         }
@@ -630,7 +636,7 @@ fn stream_png(p: StreamParts) -> Result<ImageData, String> {
                 let plte = p.plte.unwrap();
                 png.palette = Some(plte[..3 << p.bit_depth].to_vec());
                 if let Some(t) = p.trns.filter(|t| !t.iter().all(|&b| b == 255)) {
-                    let mut alpha = Deflater::new();
+                    let mut alpha = Deflater::new(image_level(w, h));
                     let mut line: Vec<u8> = Vec::new();
                     each_row(&p, 1, &mut |_row, l: &[u8]| {
                         indexes_of(l, &mut indexes);
@@ -652,8 +658,8 @@ fn stream_png(p: StreamParts) -> Result<ImageData, String> {
         }
     }
     // Decoded: the samples, and the alpha unless it is all opaque
-    let mut color = Deflater::new();
-    let mut alpha = Deflater::new();
+    let mut color = Deflater::new(image_level(w, h));
+    let mut alpha = Deflater::new(image_level(w, h));
     let size = if p.bit_depth == 16 { 2 } else { 1 };
     // How a row goes on: as it is, its color split from its alpha, or its
     // palette's colors

@@ -1544,17 +1544,19 @@ pub fn hex_of(text: &str) -> String {
     s
 }
 
-/// zlib, as /FlateDecode reads it, at level 5: on the pages of the
-/// statement of the fair test, 324 KB of content, level 6 took 1.80 ms for
-/// 36.2 KB and level 5 1.41 ms for 36.3 KB (30 November 2026): zlib-rs's
-/// level 6 is not faster for its size. The streams may differ from those of
-/// other encoders, their content not: compare PDFs uncompressed.
+/// zlib, as /FlateDecode reads it, at level 2, of the pages, the fonts and
+/// the rest: zlib-rs's levels 1 to 3 its "fast" strategy. The fair test's
+/// statement, its PDF 410.6 KB in 4.07 ms at 5, 415.2 KB in 3.39 ms at 2;
+/// the report 1,847 KB in 4.89 ms, 1,850 KB in 4.59; the invoice 34.1 KB in
+/// 1.50 ms, 34.3 KB in 1.45 (13 December 2026): at most 1.1% larger, up
+/// to 17% faster. Level 1 made the statement 4% larger. The streams may
+/// differ from those of other encoders, their content not: compare PDFs
+/// uncompressed.
 pub fn deflate(data: &[u8]) -> Vec<u8> {
-    deflate_level(data, 5)
+    deflate_level(data, 2)
 }
 
-/// zlib at the level: 5, for the pages (deflate) and for the samples of an
-/// image. A compressor of each level is
+/// zlib at the level: 2, for the pages and the rest (deflate). A compressor of each level is
 /// kept and reset, as in a pool: making one is most of
 /// the time of a small stream, 50 µs of a font's 3 KB (30 November 2026).
 pub fn deflate_level(data: &[u8], level: u32) -> Vec<u8> {
