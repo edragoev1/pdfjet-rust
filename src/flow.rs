@@ -2905,14 +2905,21 @@ pub fn write_json_with(
     extension: Option<&Extension>,
 ) -> Result<Pieces, String> {
     let mut doc: Value = serde_json::from_slice(data).map_err(|e| format!("not JSON: {e}"))?;
+    // The extension's faces (Pro's): a design's first, the faces of PDFjet
+    // Forms it was made with (Plex Sans SemiBold, static, whose widths are
+    // not the variable font's at 600); a document of content's after the
+    // core's, so that its weights are the core's (13 December 2026)
     let extra = extension.and_then(|e| e.fonts);
-    let with_extra = |name: &str| -> Result<Arc<[u8]>, String> {
+    let extra_first = |name: &str| -> Result<Arc<[u8]>, String> {
         if let Some(bytes) = extra.and_then(|f| f(name)) {
             return Ok(bytes);
         }
         fonts(name)
     };
-    let fonts: FontLoader = &with_extra;
+    let core_first =
+        |name: &str| -> Result<Arc<[u8]>, String> { fonts(name).or_else(|e| extra.and_then(|f| f(name)).ok_or(e)) };
+    let content_fonts: FontLoader = &core_first;
+    let fonts: FontLoader = &extra_first;
     if let Some(prepare) = extension.and_then(|e| e.prepare) {
         prepare(&mut doc, files)?;
     }
@@ -3009,7 +3016,7 @@ pub fn write_json_with(
         strike: false,
     };
     let mut flow = Flow {
-        loader: fonts,
+        loader: content_fonts,
         images,
         user_fonts,
         faces: HashMap::new(),

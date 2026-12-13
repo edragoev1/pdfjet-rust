@@ -96,3 +96,60 @@ fn a_weight_or_a_width_out_of_range_is_refused() {
         assert!(e.contains(words), "{e}");
     }
 }
+
+/// An extension's faces, as Pro's: a static SemiBold of Plex Sans and Plex
+/// Serif's regular
+fn extension_face(name: &str) -> Option<Arc<[u8]>> {
+    let file = match name {
+        "IBMPlexSans-SemiBold" => "IBMPlexSans/IBMPlexSans-SemiBold.otf",
+        "IBMPlexSerif-Regular" => "IBMPlexSerif/IBMPlexSerif-Regular.otf",
+        _ => return None,
+    };
+    Some(std::fs::read(format!("{}/fonts/{file}", env!("CARGO_MANIFEST_DIR"))).unwrap().into())
+}
+
+fn no_apply(
+    _: &serde_json::Value,
+    _: &mut pdfjet::pdf::Pdf,
+    _: &HashMap<String, Vec<u8>>,
+    _: Option<&pdfjet::flow::Foot>,
+) -> Result<(), String> {
+    Ok(())
+}
+
+#[test]
+fn a_document_of_content_has_the_cores_faces_before_an_extensions() {
+    // Pro's static SemiBold is for designs of Forms: a heading of weight
+    // 600 is the core's variable font; Plex Serif, which the core has not,
+    // is the extension's
+    let extension = pdfjet::flow::Extension {
+        keys: &[],
+        apply: no_apply,
+        prepare: None,
+        foot: None,
+        template: None,
+        fonts: Some(extension_face),
+    };
+    let json = r##"{"title": "Order", "language": "en-US", "content": [
+        {"heading": "Semibold", "level": 2, "weight": 600},
+        {"paragraph": "Serif", "font": "Plex Serif"}
+    ]}"##;
+    let pieces = pdfjet::flow::write_json_with(
+        json.as_bytes(),
+        &HashMap::new(),
+        &HashMap::new(),
+        &variable_face,
+        &HashMap::new(),
+        PdfOptions::default(),
+        Some(&extension),
+    )
+    .unwrap();
+    let objects = read_pdf(&pieces.concat()).unwrap();
+    let mut names: Vec<String> = objects
+        .iter()
+        .filter(|o| o.get_value("/Subtype") == b"/Type0")
+        .map(|o| String::from_utf8_lossy(&o.get_value("/BaseFont")).split_once('+').unwrap().1.to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["IBMPlexSansVar-SmBld", "IBMPlexSerif-Regular"]);
+}
