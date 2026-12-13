@@ -940,12 +940,14 @@ impl Markdown {
         self.ensure(pdf, height);
         let y = self.y;
         let (regular, bold) = (self.regular.id, self.bold.id);
+        let more =
+            crate::svg::MarkdownFonts { italic: self.italic.id, bold_italic: self.bold_italic.id, mono: self.code.id };
         let image = self.images_of.get_mut(&id).unwrap();
         let svg = image.svg.as_mut().unwrap();
         svg.set_location(x, y);
         let language = pdf.language.clone();
         let mut p = detached(pdf, &mut self.pages, self.page.expect("a page"));
-        draw_svg_with_text(&mut p, svg, &image.svg_alt, &language, regular, bold);
+        draw_svg_with_text(&mut p, svg, &image.svg_alt, &language, regular, bold, more);
         self.y = f(self.y + height);
         self.at_top = false;
     }
@@ -1052,10 +1054,19 @@ fn read_svg_with_text(data: &[u8]) -> Result<SvgImage, String> {
     SvgImage::new_with_text(&text)
 }
 
-/// The SVG drawn with the fonts of its text, in the PDF's language;
-/// with both fonts given it is never refused
-fn draw_svg_with_text(p: &mut PageRef, svg: &SvgImage, alt: &str, language: &str, regular: FontId, bold: FontId) {
-    if let Err(e) = crate::svg::draw_svg_on(p, svg, alt, language, Some(regular), Some(bold)) {
+/// The SVG drawn with the fonts of its text, in the PDF's language: its
+/// italic, bold italic and monospace text in the document's fonts of them;
+/// with the fonts given it is never refused
+fn draw_svg_with_text(
+    p: &mut PageRef,
+    svg: &SvgImage,
+    alt: &str,
+    language: &str,
+    regular: FontId,
+    bold: FontId,
+    more: crate::svg::MarkdownFonts,
+) {
+    if let Err(e) = crate::svg::draw_svg_in_fonts(p, svg, alt, language, Some(regular), Some(bold), Some(more)) {
         p.core.fail(&e);
     }
 }

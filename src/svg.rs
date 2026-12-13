@@ -68,6 +68,32 @@ pub fn draw_svg_on(
     font: Option<FontId>,
     bold_font: Option<FontId>,
 ) -> Result<(), String> {
+    draw_svg_in_fonts(p, image, alt, language, font, bold_font, None)
+}
+
+/// The italic, bold italic and monospace fonts of a Markdown document, for
+/// the text of its SVGs, as Go's setMarkdownFonts
+#[derive(Clone, Copy)]
+pub(crate) struct MarkdownFonts {
+    pub italic: FontId,
+    pub bold_italic: FontId,
+    pub mono: FontId,
+}
+
+/// draw_svg_on, the text of the SVG in the style it asks for when the
+/// fonts of a Markdown document are given: the code font for a monospace
+/// family, bold italic, italic, bold for a weight of 600 or more, as Go's
+/// fontOf; with the regular and bold ones alone, all of it was upright
+/// and proportional, where Go's was not (markdown_pdf.sh, 13 December 2026)
+pub(crate) fn draw_svg_in_fonts(
+    p: &mut PageRef,
+    image: &SvgImage,
+    alt: &str,
+    language: &str,
+    font: Option<FontId>,
+    bold_font: Option<FontId>,
+    markdown: Option<MarkdownFonts>,
+) -> Result<(), String> {
     p.add_bdc("Figure", "", "", alt);
     let paths = image.chosen_paths(language);
     for text in image.texts_of(&paths) {
@@ -76,11 +102,16 @@ pub fn draw_svg_on(
         };
         let mut text = text.borrow_mut();
         text.choose();
-        // The font of each run: the bold font, when set, for a weight of
-        // 600 or more
+        // The font of each run: of the fonts given, the code font for a
+        // monospace family, the bold italic or italic one for italic text,
+        // the bold one for a weight of 600 or more, else the font
         for run in &mut text.runs {
-            run.font = Some(match bold_font {
-                Some(b) if run.weight >= 600.0 => b,
+            let bold = run.weight >= 600.0;
+            run.font = Some(match (markdown, bold_font) {
+                (Some(m), _) if run.family == crate::svg_image::BUNDLED_MONO => m.mono,
+                (Some(m), _) if run.italic && bold => m.bold_italic,
+                (Some(m), _) if run.italic => m.italic,
+                (_, Some(b)) if bold => b,
                 _ => font,
             });
         }
