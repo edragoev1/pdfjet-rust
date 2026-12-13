@@ -13,8 +13,9 @@ Every PDF, every time: there is nothing to turn on.
 - Node (20 or later), Bun, Deno, Cloudflare Workers and browsers, with the
   same code.
 - Text and tables that flow over pages, with the table's header on each.
-- Embedded fonts: IBM Plex Sans is built in, and Cascadia Mono for code;
-  IBM Plex Serif comes with the package, and any TrueType or OpenType font
+- Embedded fonts: IBM Plex Sans is built in, every weight from thin to
+  bold and condensed widths, and Cascadia Mono for code; IBM Plex Serif
+  comes with the package, and any TrueType or OpenType font
   of your own works too, Chinese, Japanese and Korean among them.
 - Right to left text: Hebrew and Arabic, in a font of your own that has
   them, with numbers and Latin words in it.
@@ -265,7 +266,8 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 
 - **Text** is a string, or a list of runs, each of its own look:
   `[{ "text": "Total: ", "bold": true }, { "text": "$1,706.87" }]`. A run
-  takes `bold`, `italic`, `strikethrough`, `font`, `size`, `color`
+  takes `bold`, `weight` (100 to 900), `width` (percent, Plex Sans 85 to
+  100), `italic`, `strikethrough`, `font`, `size`, `color`
   (`"#1a2b3c"`), `link` (underlined) and `language`; a paragraph or a heading takes the same, for all its runs,
   and `align` (`left`, `center`, `right`, `justify`). A paragraph's
   `maxLines` cuts its text with "…" to that many lines (a label, a caption).
@@ -311,7 +313,7 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 
 `styles` sets the look of the whole document: `body`, `heading1` to
 `heading6`, `list`, `table`, `link`, `header` and `footer`, each with
-`font`, `size`, `color`, `bold`, `italic`, and `lineHeight` (a multiple of
+`font`, `size`, `color`, `bold`, `weight`, `width`, `italic`, and `lineHeight` (a multiple of
 the size) and `spaceAfter` (points). A table's style also takes
 `headerBackground`, `lines` and `stripe` colors, and the header row's own
 `headerSize` and `headerAlign`; `columns` takes the `spaceAfter` of every
@@ -336,11 +338,15 @@ A font is used by its name, `"font": "brand"`; `bold` and `italic` pick
 its faces, `regular`, `bold`, `italic` and `boldItalic`. Fonts are
 embedded as a subset of the characters drawn.
 
-Built into the module are `"Plex Sans"` (the default), all four faces, and
-`"Cascadia Mono"` upright, regular and bold, which Markdown's code is drawn
-in. `"Plex Serif"` and Cascadia Mono's italics come with the package as
-files, to give as any font: the module stays smaller for the many
-documents that never use them.
+Built into the module are `"Plex Sans"` (the default), upright and italic,
+and `"Cascadia Mono"` upright, which Markdown's code is drawn in, as
+variable fonts: `"weight"` is any weight from 100 to 700 (Cascadia Mono
+from 200), `"width"` any width of Plex Sans from 85 (condensed) to 100,
+and `bold` is 700. A weight or width past a font's own is its nearest.
+`"Plex Serif"` and Cascadia Mono's italics come with the package as files,
+to give as any font: the module stays smaller for the many documents that
+never use them. A font you give has the faces you give: its `bold` face is
+used from weight 600.
 
 ```ts
 const serif = (face: string) => readFile(new URL(import.meta.resolve(`@pdfjet/core/fonts/IBMPlexSerif-${face}.otf`)));
