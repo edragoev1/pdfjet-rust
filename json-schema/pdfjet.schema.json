@@ -27,6 +27,11 @@
       "default": false,
       "description": "The standard ligatures of every font drawn, fi, fl, ffi and the others its designer drew; copied and searched as their letters. Latin, Greek, Cyrillic and Armenian text."
     },
+    "kerning": {
+      "type": "boolean",
+      "default": false,
+      "description": "The kerning of the fonts, the space between pairs such as AV and To as their designer set it in the font's GPOS table. Off unless true: without it the text is drawn faster, every letter at its own width."
+    },
     "page": {
       "$ref": "#/$defs/page"
     },

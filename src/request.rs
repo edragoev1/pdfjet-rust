@@ -1,7 +1,8 @@
 //! A request, as the engine answers it: a
 //! document, {title, language, document}, checked against the limits and
 //! drawn; or a table, {title, language, table}, drawn by BigTable. Either
-//! with "ligatures": true draws the standard ligatures of its fonts.
+//! with "ligatures": true draws the standard ligatures of its fonts, and
+//! with "kerning": true kerns them.
 
 use crate::draw::{FontLoader, write_document};
 use crate::limits::{check_document, check_image_limits, check_layout_bytes};
@@ -20,6 +21,11 @@ pub fn write_request(
         None => false,
         Some(Value::Bool(on)) => *on,
         Some(_) => return Err("ligatures: true or false".into()),
+    };
+    options.kerning = match request.get("kerning") {
+        None => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err("kerning: true or false".into()),
     };
     if let Some(table) = request.get("table").filter(|t| !t.is_null()) {
         return crate::big_table::write_table_request(data, &request, table, fonts, options);

@@ -235,6 +235,9 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
     content: [{ paragraph: "The office is open five days a week: the first floor, the fifth door." }],
   });
   ```
+- **`kerning`:** `true` sets the space between pairs of letters, such as
+  AV and To, as the font's designer set it. Off unless asked for: a report
+  or an invoice reads as well without, and is drawn faster.
 - **`page`:** `Letter` (the default), `Legal`, `Tabloid`, `A3`, `A4` or
   `A5`, `portrait` or `landscape`; margins in points, top, right, bottom,
   left (72 points to the inch). A page break may change the size or

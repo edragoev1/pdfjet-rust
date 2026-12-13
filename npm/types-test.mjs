@@ -28,6 +28,7 @@ for (const f of fs.readdirSync(examples).filter((f) => f.endsWith(".json"))) {
 // Lists numbered from their start, apart by their itemSpace
 ts += `export const calendar: Document = { title: "t", language: "en", styles: { table: { headerSize: 11, headerAlign: "center" }, columns: { spaceAfter: 22 } }, content: [{ columns: [{ content: [{ table: { header: ["a"], rows: [["1"]], columns: [{ width: 1, background: "#f3f5f8" }], rowHeight: 16 } }] }, { content: [{ table: { header: ["b"], rows: [["2"]], rowHeight: 16 } }] }] }, { table: { header: ["c"], rows: [["3"]], rowHeight: "fill" } }, { pageBreak: true, page: { size: "Tabloid", orientation: "landscape" } }, { image: "x", alt: "x", fit: "page", turnPage: true }, { barcode: "x", type: "qr", alt: "x", errorCorrection: "H" }, { paragraph: "x", maxLines: 1 }, { table: { header: ["d"], rows: [["4"]], large: true } }] };\n`;
 ts += `export const ligatures: Document = { title: "t", language: "en", ligatures: true, content: [{ paragraph: "fi" }] };\n`;
+ts += `export const kerning: Document = { title: "t", language: "en", kerning: true, content: [{ paragraph: "AV" }] };\n`;
 ts += `export const lists: Document = { title: "t", language: "en", styles: { list: { itemSpace: 6 } }, content: [{ list: ["a"], numbered: true, start: 4 }, { list: ["b"], itemSpace: 12 }] };\n`;
 ts += `export const p: Promise<Uint8Array<ArrayBuffer>> = pdf("{}", { images: { logo: new Uint8Array(1) }, fonts: { a: new Uint8Array(1), b: { bold: new ArrayBuffer(1) } } });\n`;
 // Signing: a key, a signer of a key service, each level, the validation data
@@ -49,6 +50,7 @@ const WRONG = {
     "page-break-in-column": `${base}{ columns: [{ content: [{ pageBreak: true }] }, { content: [] }] }] }`,
     "level-7": `${base}{ heading: "h", level: 7 }] }`,
     "ligatures-not-boolean": `{ title: "t", language: "en", ligatures: "yes", content: [{ paragraph: "x" }] }`,
+    "kerning-not-boolean": `{ title: "t", language: "en", kerning: "no", content: [{ paragraph: "x" }] }`,
     "page-size": `{ title: "t", language: "en", page: { size: "B5" }, content: [{ paragraph: "x" }] }`,
     "underline": `${base}{ paragraph: [{ text: "x", underline: true }] }] }`,
     "style-name": `{ title: "t", language: "en", styles: { caption: {} }, content: [{ paragraph: "x" }] }`,

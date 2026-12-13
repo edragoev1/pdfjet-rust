@@ -256,6 +256,11 @@ export interface Document {
      * and copied and searched as its letters; Latin, Greek, Cyrillic and Armenian text. Off unless true.
      */
     ligatures?: boolean;
+    /**
+     * The kerning of the fonts, the space between pairs such as AV and To as the font's designer set it. Off unless
+     * true: without it the text is drawn faster, every letter at its own width.
+     */
+    kerning?: boolean;
     page?: Page;
     styles?: Styles;
     header?: HeaderElement[];

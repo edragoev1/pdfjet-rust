@@ -522,6 +522,9 @@ pub struct Pdf {
     compliance: Compliance,
     /// The standard ligatures turned on for each font added
     ligatures: bool,
+    /// Whether the drawing of a JSON document kerns the fonts it adds: the
+    /// document's "kerning", off unless asked for
+    pub kerning: bool,
     annot_elements: Vec<ElemId>,
     uri_actions: HashMap<String, i64>,
     document_kids: Vec<i64>,
@@ -546,6 +549,9 @@ pub struct PdfOptions {
     /// The standard ligatures, fi, fl, ffi, of every font added drawn
     /// (Font::set_ligatures): the document's "ligatures"
     pub ligatures: bool,
+    /// The kerning of the fonts a JSON document's drawing adds, off by
+    /// default, as the ligatures: the document's "kerning"
+    pub kerning: bool,
 }
 
 impl Default for PdfOptions {
@@ -557,6 +563,7 @@ impl Default for PdfOptions {
             compliance: Compliance::PdfA3aUa1,
             low_memory_images: false,
             ligatures: false,
+            kerning: false,
         }
     }
 }
@@ -608,6 +615,7 @@ impl Pdf {
             compression: options.compression,
             compliance: options.compliance,
             ligatures: options.ligatures,
+            kerning: options.kerning,
             annot_elements: Vec::new(),
             uri_actions: HashMap::new(),
             document_kids: Vec::new(),

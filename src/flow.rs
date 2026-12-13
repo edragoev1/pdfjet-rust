@@ -287,7 +287,7 @@ impl<'a> Flow<'a> {
         };
         let id = pdf.add_font(bytes).map_err(|e| format!("the font \"{}\": {e}", look.family))?;
         pdf.fonts[id].size = look.size;
-        if look.family != "Cascadia Mono" {
+        if look.family != "Cascadia Mono" && pdf.kerning {
             pdf.fonts[id].set_kern_pairs(true);
         }
         self.faces.insert(key, id);
@@ -2710,8 +2710,10 @@ pub type ExtensionFn =
     fn(doc: &Value, pdf: &mut Pdf, files: &HashMap<String, Vec<u8>>, foot: Option<&Foot>) -> Result<(), String>;
 
 /// The top-level keys of the document the core draws
-const CORE_KEYS: [&str; 10] =
-    ["$schema", "title", "language", "ligatures", "page", "styles", "header", "footer", "content", "attachments"];
+const CORE_KEYS: [&str; 11] = [
+    "$schema", "title", "language", "ligatures", "kerning", "page", "styles", "header", "footer", "content",
+    "attachments",
+];
 
 /// The elements of PDFjet Pro, for the words that refuse them without it
 /// A table's columns, given for some of its columns only
@@ -2862,6 +2864,13 @@ pub fn write_json_with(
         None => false,
         Some(Value::Bool(on)) => *on,
         Some(_) => return Err("ligatures: true or false".into()),
+    };
+    // The kerning of the fonts, the pairs as AV and To: off unless asked
+    // for, as the ligatures; a report or an invoice reads as well without
+    options.kerning = match doc.get("kerning") {
+        None => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err("kerning: true or false".into()),
     };
     if let Some(template) = extension.and_then(|e| e.template)
         && let Some(placed) = template(&doc, files, fonts)?

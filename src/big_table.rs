@@ -155,9 +155,9 @@ pub fn write_table_request(
     pdf.set_title(if title.is_empty() { "Table" } else { title });
     pdf.set_language(if language.is_empty() { "en" } else { language });
     let header = pdf.add_font(fonts(BOLD_FONT)?)?;
-    pdf.fonts[header].set_kern_pairs(true);
+    pdf.fonts[header].set_kern_pairs(pdf.kerning);
     let body = pdf.add_font(fonts(FONT)?)?;
-    pdf.fonts[body].set_kern_pairs(true);
+    pdf.fonts[body].set_kern_pairs(pdf.kerning);
     pdf.fonts[header].size = CELL_SIZE;
     pdf.fonts[body].size = CELL_SIZE;
     let page = pdf.new_page(t.size.0, t.size.1)?;

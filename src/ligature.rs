@@ -674,4 +674,36 @@ mod tests {
         let refused = crate::request::write_request(request, &loader, &|_| true, options());
         assert_eq!(refused.err().as_deref(), Some("ligatures: true or false"));
     }
+
+    /// The document's "kerning": off by default, "AV" in Plex Sans drawn
+    /// letter by letter; true draws it with the pair's adjustment, a TJ;
+    /// anything but true or false refused, in a document and in a request
+    #[test]
+    fn kerning_of_the_document() {
+        use std::collections::HashMap;
+        let loader = |name: &str| -> Result<Arc<[u8]>, String> {
+            let family = name.split('-').next().unwrap_or("");
+            Ok(bytes(&format!("fonts/{family}/{name}.otf")))
+        };
+        let options = || PdfOptions {
+            create_date: Some("2026-12-13T00:00:00Z".into()),
+            uuid: Some("0".repeat(32)),
+            ..PdfOptions::default()
+        };
+        let none = HashMap::new();
+        let write = |kerning: &str| {
+            let doc =
+                format!(r#"{{"title": "t", "language": "en-US"{kerning}, "content": [{{"paragraph": "AVAV To"}}]}}"#);
+            crate::flow::write_json(doc.as_bytes(), &none, &none, &loader, &HashMap::new(), options()).map(joined)
+        };
+        let off = inflated(&write("").unwrap());
+        assert!(!off.contains("] TJ"), "kerning by default in {off}");
+        assert_eq!(inflated(&write(r#", "kerning": false"#).unwrap()), off);
+        let on = inflated(&write(r#", "kerning": true"#).unwrap());
+        assert!(on.contains("] TJ"), "no kerning with kerning true in {on}");
+        assert_eq!(write(r#", "kerning": "no""#).err().as_deref(), Some("kerning: true or false"));
+        let request = br#"{"kerning": 0, "document": {"pages": []}}"#;
+        let refused = crate::request::write_request(request, &loader, &|_| true, options());
+        assert_eq!(refused.err().as_deref(), Some("kerning: true or false"));
+    }
 }
