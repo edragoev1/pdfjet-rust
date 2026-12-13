@@ -23,6 +23,11 @@
       "types": "./index.d.ts",
       "default": "./pro.js"
     },
+    "./draw": {
+      "types": "./draw.d.ts",
+      "workerd": "./draw-workers.js",
+      "default": "./draw.js"
+    },
     "./pdfjet.wasm": "./pdfjet.wasm",
     "./pdfjet.schema.json": "./pdfjet.schema.json",
     "./fonts/*": "./fonts/*"
@@ -33,6 +38,10 @@
     "pro.js",
     "core.js",
     "builder.js",
+    "draw.js",
+    "draw-workers.js",
+    "drawing.js",
+    "draw.d.ts",
     "index.d.ts",
     "pdfjet.wasm",
     "pdfjet.schema.json",

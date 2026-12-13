@@ -149,6 +149,11 @@ impl Image {
         self.w = f(self.w * f(wf));
         self.h = f(self.h * f(hf));
     }
+    /// The size drawn, in points: @pdfjet/core/draw's Image.setSize
+    pub fn set_size(&mut self, w: f64, h: f64) {
+        self.w = f(w);
+        self.h = f(h);
+    }
     pub fn set_alt_description(&mut self, alt: &str) {
         self.alt_description = alt.into();
     }

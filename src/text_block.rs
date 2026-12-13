@@ -32,6 +32,10 @@ pub struct TextBlock {
     pub language: String,
     pub alignment: Alignment,
     pub structure_type: String,
+    /// Each line underlined, or struck out, in the color of the text, as
+    /// Go's and Java's TextBlock draw them
+    pub underline: bool,
+    pub strikeout: bool,
 }
 
 impl TextBlock {
@@ -55,6 +59,8 @@ impl TextBlock {
             language: String::new(),
             alignment: Alignment::Left,
             structure_type: "P".into(),
+            underline: false,
+            strikeout: false,
         }
     }
     pub fn set_font_size(&mut self, size: f64) {
@@ -181,6 +187,7 @@ impl TextBlock {
             leading,
             self.text_color,
             &self.language,
+            (self.underline, self.strikeout),
         );
         p.add_emc();
         p.restore_graphics_state();

@@ -455,3 +455,134 @@ pub extern "C" fn result_len(i: usize) -> usize {
 pub extern "C" fn result_free() {
     RESULT.with(|r| r.borrow_mut().clear());
 }
+
+// @pdfjet/core/draw: PDFs drawn a call at a time (draw_api), by the number
+// this module gave each, until completed or let go
+thread_local! {
+    static DRAWS: RefCell<HashMap<u32, crate::draw_api::Session>> = RefCell::new(HashMap::new());
+    static NEXT_DRAW: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
+
+/// The answer of a call of draw_api in the result: 0 and its JSON, or 1
+/// and the words of its refusal
+fn answer(result: Result<serde_json::Value, String>) -> i32 {
+    let (code, bytes) = match result {
+        Ok(v) => (0, v.to_string().into_bytes()),
+        Err(e) => (1, e.into_bytes()),
+    };
+    RESULT.with(|r| *r.borrow_mut() = vec![bytes]);
+    code
+}
+
+fn with_draw(n: u32, call: impl FnOnce(&mut crate::draw_api::Session) -> Result<serde_json::Value, String>) -> i32 {
+    answer(DRAWS.with(|d| match d.borrow_mut().get_mut(&n) {
+        Some(session) => call(session),
+        None => Err("this PDF was completed or let go".into()),
+    }))
+}
+
+/// A PDF to draw, of the options' JSON (draw_api::Session::new), with the
+/// moment and the document ID: 0, and its number in the result as JSON, or
+/// 1, and the words of its refusal
+///
+/// # Safety
+///
+/// Each pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn draw_new(
+    json: *const u8,
+    json_len: usize,
+    date: *const u8,
+    date_len: usize,
+    uuid: *const u8,
+    uuid_len: usize,
+) -> i32 {
+    let options = serde_json::from_slice(unsafe { bytes(json, json_len) }).map_err(|e| e.to_string());
+    let date = String::from_utf8_lossy(unsafe { bytes(date, date_len) }).into_owned();
+    let uuid = String::from_utf8_lossy(unsafe { bytes(uuid, uuid_len) }).into_owned();
+    answer(options.and_then(|options| {
+        let session = crate::draw_api::Session::new(&options, bundled_face, Some(date), Some(uuid))?;
+        let n = NEXT_DRAW.with(|c| {
+            let n = c.get();
+            c.set(n.wrapping_add(1).max(1));
+            n
+        });
+        DRAWS.with(|d| d.borrow_mut().insert(n, session));
+        Ok(serde_json::json!({"pdf": n}))
+    }))
+}
+
+/// One call of the PDF's drawing, its JSON (draw_api::Session::call)
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn draw_call(n: u32, json: *const u8, json_len: usize) -> i32 {
+    let op = serde_json::from_slice::<serde_json::Value>(unsafe { bytes(json, json_len) });
+    match op {
+        Ok(op) => with_draw(n, |s| s.call(&op)),
+        Err(e) => answer(Err(e.to_string())),
+    }
+}
+
+/// A font of the PDF, its bytes in the room of alloc(len), which the module
+/// keeps: {"font": its number}
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn draw_add_font(n: u32, data: *mut u8, data_len: usize) -> i32 {
+    let bytes: Arc<[u8]> = Arc::from(unsafe { taken(data, data_len) });
+    with_draw(n, |s| Ok(serde_json::json!({"font": s.add_font(bytes)?})))
+}
+
+/// A font prepared once (kept_font) as a font of the PDF: {"font": its
+/// number}, the same font each time it is given
+#[unsafe(no_mangle)]
+pub extern "C" fn draw_use_font(n: u32, kept: u32) -> i32 {
+    let bytes = KEPT.with(|k| match k.borrow().get(&kept) {
+        Some(Kept::Font(b)) => Some(b.clone()),
+        _ => None,
+    });
+    with_draw(n, |s| Ok(serde_json::json!({"font": s.add_font(bytes.ok_or("a prepared font was let go")?)?})))
+}
+
+/// An image of the PDF, a PNG, a JPEG or a BMP: {"image", "width", "height"}
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn draw_add_image(n: u32, data: *const u8, data_len: usize) -> i32 {
+    let data = unsafe { bytes(data, data_len) };
+    with_draw(n, |s| s.add_image(data))
+}
+
+/// The PDF completed and let go: 0 and its bytes in the result, or 1 and
+/// the words of its refusal
+#[unsafe(no_mangle)]
+pub extern "C" fn draw_complete(n: u32) -> i32 {
+    let (code, pieces) = match DRAWS.with(|d| d.borrow_mut().remove(&n)) {
+        Some(session) => match session.complete() {
+            Ok(pieces) => (0, pieces),
+            Err(e) => (1, vec![e.into_bytes()]),
+        },
+        None => (1, vec![b"this PDF was completed or let go".to_vec()]),
+    };
+    RESULT.with(|r| *r.borrow_mut() = pieces);
+    release_unused_fonts();
+    code
+}
+
+/// The PDF let go, not completed
+#[unsafe(no_mangle)]
+pub extern "C" fn draw_free(n: u32) {
+    DRAWS.with(|d| d.borrow_mut().remove(&n));
+    release_unused_fonts();
+}

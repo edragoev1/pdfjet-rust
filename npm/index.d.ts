@@ -419,11 +419,15 @@ export function setVariableFontCacheSize(bytes: number): void;
 
 /** A font prepared by prepareFont, given in place of its bytes. */
 export class PreparedFont {
+    // Only one made by prepareFont: not any object, nor a string
+    #prepared;
     private constructor();
 }
 
 /** An image prepared by prepareImage, given in place of its bytes. */
 export class PreparedImage {
+    // Only one made by prepareImage: not any object, nor a string
+    #prepared;
     private constructor();
 }
 

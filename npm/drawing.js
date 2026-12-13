@@ -1,0 +1,636 @@
+// drawing.js: the classes of @pdfjet/core/draw, PDF, Font, Page, TextLine,
+// TextBlock, Rect, Line and Image, named and set as Java's and C#'s. Each is
+// thin: it holds its settings, and its drawOn is one call to the engine in
+// the WebAssembly module (draw_api.rs), which draws it as a Rust program
+// would. Coordinates are points from the top left of the page, as Java's.
+
+import { PdfjetError, drawCall, drawClose, drawComplete, drawFont, drawImage, drawNew } from "./core.js";
+
+export { PdfjetError };
+
+// What makes the module ready before the first PDF: set by draw.js (Node,
+// Deno, browsers) and draw-workers.js (Cloudflare Workers)
+let load = async () => {};
+export function setLoader(fn) {
+    load = fn;
+}
+
+/** The colors by name, 0xRRGGBB, as Java's Color */
+export const Color = Object.freeze({
+    none: -1,
+    transparent: -1,
+    aliceblue: 0xf0f8ff,
+    antiquewhite: 0xfaebd7,
+    aqua: 0x00ffff,
+    aquamarine: 0x7fffd4,
+    azure: 0xf0ffff,
+    beige: 0xf5f5dc,
+    bisque: 0xffe4c4,
+    black: 0x000000,
+    blanchedalmond: 0xffebcd,
+    blue: 0x0000ff,
+    blueviolet: 0x8a2be2,
+    brown: 0xa52a2a,
+    burlywood: 0xdeb887,
+    cadetblue: 0x5f9ea0,
+    chartreuse: 0x7fff00,
+    chocolate: 0xd2691e,
+    coral: 0xff7f50,
+    cornflowerblue: 0x6495ed,
+    cornsilk: 0xfff8dc,
+    crimson: 0xdc143c,
+    cyan: 0x00ffff,
+    darkblue: 0x00008b,
+    darkcyan: 0x008b8b,
+    darkgoldenrod: 0xb8860b,
+    darkgray: 0xa9a9a9,
+    darkgreen: 0x006400,
+    darkgrey: 0xa9a9a9,
+    darkkhaki: 0xbdb76b,
+    darkmagenta: 0x8b008b,
+    darkolivegreen: 0x556b2f,
+    darkorange: 0xff8c00,
+    darkorchid: 0x9932cc,
+    darkred: 0x8b0000,
+    darksalmon: 0xe9967a,
+    darkseagreen: 0x8fbc8f,
+    darkslateblue: 0x483d8b,
+    darkslategray: 0x2f4f4f,
+    darkslategrey: 0x2f4f4f,
+    darkturquoise: 0x00ced1,
+    darkviolet: 0x9400d3,
+    deeppink: 0xff1493,
+    deepskyblue: 0x00bfff,
+    dimgray: 0x696969,
+    dimgrey: 0x696969,
+    dodgerblue: 0x1e90ff,
+    firebrick: 0xb22222,
+    floralwhite: 0xfffaf0,
+    forestgreen: 0x228b22,
+    fuchsia: 0xff00ff,
+    gainsboro: 0xdcdcdc,
+    ghostwhite: 0xf8f8ff,
+    gold: 0xffd700,
+    goldenrod: 0xdaa520,
+    gray: 0x808080,
+    green: 0x008000,
+    greenyellow: 0xadff2f,
+    grey: 0x808080,
+    honeydew: 0xf0fff0,
+    hotpink: 0xff69b4,
+    indianred: 0xcd5c5c,
+    indigo: 0x4b0082,
+    ivory: 0xfffff0,
+    khaki: 0xf0e68c,
+    lavender: 0xe6e6fa,
+    lavenderblush: 0xfff0f5,
+    lawngreen: 0x7cfc00,
+    lemonchiffon: 0xfffacd,
+    lightblue: 0xadd8e6,
+    lightcoral: 0xf08080,
+    lightcyan: 0xe0ffff,
+    lightgoldenrodyellow: 0xfafad2,
+    lightgray: 0xd3d3d3,
+    lightgreen: 0x90ee90,
+    lightgrey: 0xd3d3d3,
+    lightpink: 0xffb6c1,
+    lightsalmon: 0xffa07a,
+    lightseagreen: 0x20b2aa,
+    lightskyblue: 0x87cefa,
+    lightslategray: 0x778899,
+    lightslategrey: 0x778899,
+    lightsteelblue: 0xb0c4de,
+    lightyellow: 0xffffe0,
+    lime: 0x00ff00,
+    limegreen: 0x32cd32,
+    linen: 0xfaf0e6,
+    magenta: 0xff00ff,
+    maroon: 0x800000,
+    mediumaquamarine: 0x66cdaa,
+    mediumblue: 0x0000cd,
+    mediumorchid: 0xba55d3,
+    mediumpurple: 0x9370db,
+    mediumseagreen: 0x3cb371,
+    mediumslateblue: 0x7b68ee,
+    mediumspringgreen: 0x00fa9a,
+    mediumturquoise: 0x48d1cc,
+    mediumvioletred: 0xc71585,
+    midnightblue: 0x191970,
+    mintcream: 0xf5fffa,
+    mistyrose: 0xffe4e1,
+    moccasin: 0xffe4b5,
+    navajowhite: 0xffdead,
+    navy: 0x000080,
+    oldlace: 0xfdf5e6,
+    olive: 0x808000,
+    olivedrab: 0x6b8e23,
+    orange: 0xffa500,
+    orangered: 0xff4500,
+    orchid: 0xda70d6,
+    palegoldenrod: 0xeee8aa,
+    palegreen: 0x98fb98,
+    paleturquoise: 0xafeeee,
+    palevioletred: 0xdb7093,
+    papayawhip: 0xffefd5,
+    peachpuff: 0xffdab9,
+    peru: 0xcd853f,
+    pink: 0xffc0cb,
+    plum: 0xdda0dd,
+    powderblue: 0xb0e0e6,
+    purple: 0x800080,
+    red: 0xff0000,
+    rosybrown: 0xbc8f8f,
+    royalblue: 0x4169e1,
+    saddlebrown: 0x8b4513,
+    salmon: 0xfa8072,
+    sandybrown: 0xf4a460,
+    seagreen: 0x2e8b57,
+    seashell: 0xfff5ee,
+    sienna: 0xa0522d,
+    silver: 0xc0c0c0,
+    skyblue: 0x87ceeb,
+    slateblue: 0x6a5acd,
+    slategray: 0x708090,
+    slategrey: 0x708090,
+    snow: 0xfffafa,
+    springgreen: 0x00ff7f,
+    steelblue: 0x4682b4,
+    tan: 0xd2b48c,
+    teal: 0x008080,
+    thistle: 0xd8bfd8,
+    tomato: 0xff6347,
+    turquoise: 0x40e0d0,
+    violet: 0xee82ee,
+    wheat: 0xf5deb3,
+    white: 0xffffff,
+    whitesmoke: 0xf5f5f5,
+    yellow: 0xffff00,
+    yellowgreen: 0x9acd32,
+    oldgloryred: 0xb22234,
+    oldgloryblue: 0x3c3b6e,
+});
+
+const size = (w, h) => Object.freeze({ PORTRAIT: Object.freeze([w, h]), LANDSCAPE: Object.freeze([h, w]) });
+/** Page sizes in points, [width, height], as Java's Letter.PORTRAIT */
+export const Letter = size(612, 792);
+export const Legal = size(612, 1008);
+export const A3 = size(842, 1191);
+export const A4 = size(595, 842);
+export const A5 = size(420, 595);
+
+/** PDF/A-3a with PDF/UA-1 (the default), or PDF/UA-1 alone */
+export const Compliance = Object.freeze({ PDF_A_3A_UA_1: "PDF_A_3A_UA_1", PDF_UA_1: "PDF_UA_1" });
+
+/** The alignment of a text block's lines */
+export const Alignment = Object.freeze({ LEFT: "left", CENTER: "center", RIGHT: "right" });
+
+/** The structure types of text, for screen readers: StructElem.H1, or "H1" */
+export const StructElem = Object.freeze({
+    P: "P",
+    H1: "H1",
+    H2: "H2",
+    H3: "H3",
+    H4: "H4",
+    H5: "H5",
+    H6: "H6",
+    SPAN: "Span",
+    EM: "Em",
+    STRONG: "Strong",
+    CODE: "Code",
+    TITLE: "Title",
+    LBL: "Lbl",
+    BLOCK_QUOTE: "BlockQuote",
+    CAPTION: "Caption",
+});
+
+// The settings of an options object, each by its setter: { x, y } by
+// setLocation, { width } by setWidth...
+function apply(object, options) {
+    if (options === undefined) return;
+    const { x, y, ...rest } = options;
+    if (x !== undefined || y !== undefined) object.setLocation(x ?? 0, y ?? 0);
+    for (const [key, value] of Object.entries(rest)) {
+        const setter = object["set" + key[0].toUpperCase() + key.slice(1)];
+        if (typeof setter !== "function") throw new TypeError(`${object.constructor.name}: no setting ${key}`);
+        setter.call(object, value);
+    }
+}
+
+// Each PDF's place in the module, until completed or closed
+const handles = new WeakMap();
+const handleOf = (pdf) => {
+    const handle = handles.get(pdf);
+    if (handle === undefined) throw new PdfjetError("this PDF was completed or closed");
+    return handle;
+};
+const call = (pdf, op) => drawCall(handleOf(pdf), op);
+const creating = Symbol("PDF.create");
+
+/** A PDF being made: await PDF.create(options), draw on its pages, then complete() for its bytes */
+export class PDF {
+    constructor(token, options) {
+        if (token !== creating) {
+            throw new TypeError("PDF: made by await PDF.create(options), which loads the engine first");
+        }
+        handles.set(this, drawNew(this, options));
+    }
+
+    /** A new PDF: { title, language: "en-US", compliance: Compliance.PDF_A_3A_UA_1 } */
+    static async create(options = {}) {
+        await load();
+        return new PDF(creating, options);
+    }
+
+    /** The PDF's bytes; the PDF is let go */
+    complete() {
+        const handle = handleOf(this);
+        handles.delete(this);
+        return drawComplete(this, handle);
+    }
+
+    /** The PDF let go without its bytes */
+    close() {
+        const handle = handles.get(this);
+        if (handle === undefined) return;
+        handles.delete(this);
+        drawClose(this, handle);
+    }
+
+    [Symbol.dispose]() {
+        this.close();
+    }
+}
+
+/** A font: a built-in family by name and weight, or the bytes of an .otf or a .ttf (or a PreparedFont) */
+export class Font {
+    #pdf;
+    #id;
+    #size = 12;
+    #metrics = new Map();
+    constructor(pdf, font, options = {}) {
+        this.#pdf = pdf;
+        const { size, kerning, weight, width, italic } = options;
+        if (typeof font === "string") {
+            this.#id = call(pdf, { op: "font", family: font, weight, width, italic }).font;
+        } else {
+            if (weight !== undefined || width !== undefined || italic !== undefined) {
+                throw new TypeError(
+                    "Font: weight, width and italic are of a built-in family; a font of bytes is the face it is",
+                );
+            }
+            this.#id = drawFont(handleOf(pdf), font);
+        }
+        if (size !== undefined) this.setSize(size);
+        if (kerning !== undefined) this.setKernPairs(kerning);
+    }
+    /** @internal */
+    get pdf() {
+        return this.#pdf;
+    }
+    /** @internal */
+    get id() {
+        return this.#id;
+    }
+    setSize(size) {
+        this.#size = size;
+        return this;
+    }
+    getSize() {
+        return this.#size;
+    }
+    /** The kerning of pairs such as AV and To: off unless set, as Java's */
+    setKernPairs(on) {
+        call(this.#pdf, { op: "kerning", font: this.#id, on });
+        return this;
+    }
+    #of(size) {
+        let m = this.#metrics.get(size);
+        if (m === undefined) {
+            m = call(this.#pdf, { op: "metrics", font: this.#id, size });
+            this.#metrics.set(size, m);
+        }
+        return m;
+    }
+    /** The width of the text in points, at the font's size or the size given */
+    stringWidth(text, size = this.#size) {
+        return call(this.#pdf, { op: "metrics", font: this.#id, size, text }).width;
+    }
+    getAscent(size = this.#size) {
+        return this.#of(size).ascent;
+    }
+    getDescent(size = this.#size) {
+        return this.#of(size).descent;
+    }
+    getBodyHeight(size = this.#size) {
+        return this.#of(size).bodyHeight;
+    }
+}
+
+/** A page of the PDF: Letter.PORTRAIT unless another size is given */
+export class Page {
+    #pdf;
+    #id;
+    #width;
+    #height;
+    constructor(pdf, pageSize = Letter.PORTRAIT) {
+        const [width, height] = pageSize;
+        this.#pdf = pdf;
+        this.#id = call(pdf, { op: "page", width, height }).page;
+        this.#width = width;
+        this.#height = height;
+    }
+    /** @internal */
+    draw(op) {
+        const { x, y } = call(this.#pdf, { ...op, page: this.#id });
+        return [x, y];
+    }
+    getWidth() {
+        return this.#width;
+    }
+    getHeight() {
+        return this.#height;
+    }
+}
+
+function fontOf(font, what) {
+    if (!(font instanceof Font)) throw new TypeError(`${what}: a Font`);
+    return font;
+}
+
+/** A line of text, its baseline at (x, y) */
+export class TextLine {
+    #o;
+    constructor(font, text = "", options) {
+        fontOf(font, "TextLine");
+        this.#o = { font, size: font.getSize(), text, x: 0, y: 0 };
+        apply(this, options);
+    }
+    setText(text) {
+        this.#o.text = text;
+        return this;
+    }
+    getText() {
+        return this.#o.text;
+    }
+    setFont(font) {
+        this.#o.font = fontOf(font, "setFont");
+        return this;
+    }
+    setFontSize(size) {
+        this.#o.size = size;
+        return this;
+    }
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    setTextColor(color) {
+        this.#o.color = color;
+        return this;
+    }
+    setDecorationColor(color) {
+        this.#o.decorationColor = color;
+        return this;
+    }
+    setUnderline(on = true) {
+        this.#o.underline = on;
+        return this;
+    }
+    setStrikeout(on = true) {
+        this.#o.strikeout = on;
+        return this;
+    }
+    setLanguage(language) {
+        this.#o.language = language;
+        return this;
+    }
+    setAltDescription(text) {
+        this.#o.altDescription = text;
+        return this;
+    }
+    setStructureType(type) {
+        this.#o.structureType = type;
+        return this;
+    }
+    setURIAction(uri) {
+        this.#o.uri = uri;
+        return this;
+    }
+    getWidth() {
+        return this.#o.font.stringWidth(this.#o.text, this.#o.size);
+    }
+    /** Drawn: the end of the line, [x + its width, y] */
+    drawOn(page) {
+        const { font, ...op } = this.#o;
+        return page.draw({ op: "textLine", ...op, font: font.id });
+    }
+}
+
+/** A block of text wrapped to its width, with padding and a border if set */
+export class TextBlock {
+    #o;
+    constructor(font, text = "", options) {
+        fontOf(font, "TextBlock");
+        this.#o = { font, size: font.getSize(), text, x: 0, y: 0, width: 500 };
+        apply(this, options);
+    }
+    setText(text) {
+        this.#o.text = text;
+        return this;
+    }
+    setFont(font) {
+        this.#o.font = fontOf(font, "setFont");
+        return this;
+    }
+    setFontSize(size) {
+        this.#o.size = size;
+        return this;
+    }
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    setSize(width, height) {
+        this.#o.width = width;
+        this.#o.height = height;
+        return this;
+    }
+    setWidth(width) {
+        this.#o.width = width;
+        return this;
+    }
+    /** The height, the lines that do not fit cut with "..."; 0 (the default) for as tall as its text */
+    setHeight(height) {
+        this.#o.height = height;
+        return this;
+    }
+    setPadding(padding) {
+        this.#o.padding = padding;
+        return this;
+    }
+    setLineSpacing(spacing) {
+        this.#o.lineSpacing = spacing;
+        return this;
+    }
+    setTextColor(color) {
+        this.#o.color = color;
+        return this;
+    }
+    setBorderColor(color) {
+        this.#o.borderColor = color;
+        return this;
+    }
+    setBorderWidth(width) {
+        this.#o.borderWidth = width;
+        return this;
+    }
+    setCornerRadius(radius) {
+        this.#o.cornerRadius = radius;
+        return this;
+    }
+    setTextAlignment(alignment) {
+        this.#o.alignment = alignment;
+        return this;
+    }
+    setLanguage(language) {
+        this.#o.language = language;
+        return this;
+    }
+    setStructureType(type) {
+        this.#o.structureType = type;
+        return this;
+    }
+    setUnderline(on = true) {
+        this.#o.underline = on;
+        return this;
+    }
+    setStrikeout(on = true) {
+        this.#o.strikeout = on;
+        return this;
+    }
+    /** The height it is drawn, its lines and its padding */
+    getHeight() {
+        const { font, ...op } = this.#o;
+        return call(font.pdf, { op: "textBlock", ...op, font: font.id, measure: true }).height;
+    }
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page) {
+        const { font, ...op } = this.#o;
+        return page.draw({ op: "textBlock", ...op, font: font.id });
+    }
+}
+
+/** A rectangle: a border if a border color is set, filled if a fill color is */
+export class Rect {
+    #o;
+    constructor(x = 0, y = 0, width = 0, height = 0) {
+        this.#o = { x, y, width, height };
+    }
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    setSize(width, height) {
+        this.#o.width = width;
+        this.#o.height = height;
+        return this;
+    }
+    setBorderColor(color) {
+        this.#o.borderColor = color;
+        return this;
+    }
+    setFillColor(color) {
+        this.#o.fillColor = color;
+        return this;
+    }
+    setBorderWidth(width) {
+        this.#o.borderWidth = width;
+        return this;
+    }
+    setCornerRadius(radius) {
+        this.#o.cornerRadius = radius;
+        return this;
+    }
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page) {
+        return page.draw({ op: "rect", ...this.#o });
+    }
+}
+
+/** A straight line, 0.5 points wide and black unless set */
+export class Line {
+    #o;
+    constructor(x1 = 0, y1 = 0, x2 = 0, y2 = 0) {
+        this.#o = { x1, y1, x2, y2 };
+    }
+    setStartPoint(x, y) {
+        this.#o.x1 = x;
+        this.#o.y1 = y;
+        return this;
+    }
+    setEndPoint(x, y) {
+        this.#o.x2 = x;
+        this.#o.y2 = y;
+        return this;
+    }
+    setColor(color) {
+        this.#o.color = color;
+        return this;
+    }
+    setWidth(width) {
+        this.#o.width = width;
+        return this;
+    }
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page) {
+        return page.draw({ op: "line", ...this.#o });
+    }
+}
+
+/** An image of the PDF, a PNG, a JPEG or a BMP, read once however often it is drawn */
+export class Image {
+    #id;
+    #width;
+    #height;
+    #o = { x: 0, y: 0 };
+    constructor(pdf, bytes) {
+        const read = drawImage(handleOf(pdf), bytes);
+        this.#id = read.image;
+        this.#width = read.width;
+        this.#height = read.height;
+    }
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    /** Scaled by a factor, or by one for its width and another for its height */
+    scaleBy(widthFactor, heightFactor = widthFactor) {
+        this.#width *= widthFactor;
+        this.#height *= heightFactor;
+        return this;
+    }
+    setSize(width, height) {
+        this.#width = width;
+        this.#height = height;
+        return this;
+    }
+    getWidth() {
+        return this.#width;
+    }
+    getHeight() {
+        return this.#height;
+    }
+    /** What it shows, for screen readers: PDF/UA needs it */
+    setAltDescription(text) {
+        this.#o.altDescription = text;
+        return this;
+    }
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page) {
+        return page.draw({ op: "image", ...this.#o, image: this.#id, width: this.#width, height: this.#height });
+    }
+}

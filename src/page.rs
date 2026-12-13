@@ -638,6 +638,7 @@ impl PageRef<'_> {
         leading: f64,
         text_color: Rgb,
         language: &str,
+        (underline, strikeout): (bool, bool),
     ) {
         if lines.is_empty() {
             return;
@@ -674,6 +675,58 @@ impl PageRef<'_> {
         self.s("ET\n");
         if !language.is_empty() {
             self.s("EMC\n");
+        }
+        if underline || strikeout {
+            self.decorate_text_block(
+                font, fallback, size, fallback_size, lines, x, y, leading, text_color, underline, strikeout,
+            );
+        }
+    }
+
+    /// The lines of a text block underlined or struck out, in the color of
+    /// the text and as thick as the font says, as Go's drawTextBlock
+    #[allow(clippy::too_many_arguments)]
+    fn decorate_text_block(
+        &mut self,
+        font: FontId,
+        fallback: FontId,
+        size: f64,
+        fallback_size: f64,
+        lines: &[TextBlockLine],
+        x: f64,
+        y: f64,
+        leading: f64,
+        text_color: Rgb,
+        underline: bool,
+        strikeout: bool,
+    ) {
+        let fonts = self.fonts;
+        let the_font = &fonts[font];
+        let body = the_font.get_body_height(size);
+        let mut y_line = f(y + body);
+        let mut y_strike = f(f(y + the_font.get_ascent(size)) - f(body / 4.0));
+        self.set_pen_width(the_font.get_underline_thickness(size));
+        self.set_pen_color_rgb(text_color);
+        for line in lines {
+            let width = if fallback != font {
+                crate::font::string_width_fb(fonts, font, fallback, size, fallback_size, &line.text)
+            } else {
+                the_font.string_width(size, &line.text)
+            };
+            let x1 = f(x + line.x_offset);
+            let x2 = f(x1 + width);
+            if underline {
+                self.move_to(x1, y_line);
+                self.line_to(x2, y_line);
+                self.stroke_path();
+            }
+            if strikeout {
+                self.move_to(x1, y_strike);
+                self.line_to(x2, y_strike);
+                self.stroke_path();
+            }
+            y_line = f(y_line + leading);
+            y_strike = f(y_strike + leading);
         }
     }
 

@@ -585,6 +585,97 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     }
 }
 
+// The drawing API, @pdfjet/core/draw: Example_01 of PDFjet for Java drawn
+// with its classes, the same PDF as the engine's objects draw natively
+// (examples/example_01.rs), and checked by veraPDF; the other classes
+// drawn and measured; what is refused, refused in its words
+{
+    const draw = await import("./draw.js");
+    const { PDF, Font, Page, TextLine, TextBlock, Rect, Line, Image, Color, Letter, Compliance, StructElem } = draw;
+    const languages = path.join(here, "../testdata/languages");
+    const text = (name) => fs.readFileSync(path.join(languages, `${name}.txt`), "utf8");
+    const pdf = await PDF.create({
+        compliance: Compliance.PDF_A_3A_UA_1,
+        title: "Document containing English, Greek and Bulgarian text blocks.",
+    });
+    const font = new Font(pdf, "Plex Sans", { size: 12 });
+    const page = new Page(pdf, Letter.PORTRAIT);
+    new TextLine(font, "English, Greek and Bulgarian Text")
+        .setStructureType(StructElem.H1)
+        .setFontSize(18)
+        .setLocation(50, 36)
+        .drawOn(page);
+    const english = new TextBlock(font, text("english")).setLocation(50, 50).setWidth(473).setPadding(10).setBorderColor(Color.blue);
+    const height = english.getHeight();
+    let [x, y] = english.drawOn(page);
+    y - 50 === height ? pass("draw: getHeight, the height drawOn draws") : fail("draw: getHeight", `${height}, and drawn ${y - 50}`);
+    new Rect(x, y, 30, 30).setBorderColor(Color.blue).drawOn(page);
+    [x, y] = new TextBlock(font, text("greek"), { language: "el", x: 50, y: y + 30, width: 473, padding: 10 }).drawOn(page);
+    new TextBlock(font, text("bulgarian"))
+        .setLanguage("bg")
+        .setLocation(50, y + 30)
+        .setWidth(473)
+        .setPadding(10)
+        .setBorderColor(Color.blue)
+        .setCornerRadius(10)
+        .setUnderline(true)
+        .drawOn(page);
+    const file = path.join(work, "Example_01.pdf");
+    fs.writeFileSync(file, pdf.complete());
+    const native = path.join(work, "Example_01-native.pdf");
+    execFileSync("cargo", ["run", "-q", "--release", "--example", "example_01", ...["english", "greek", "bulgarian"].map((n) => path.join(languages, `${n}.txt`)), native], { cwd: path.join(here, "..") });
+    same(fs.readFileSync(file)) === same(fs.readFileSync(native))
+        ? pass("draw: Example_01, the native engine's PDF")
+        : fail("draw: Example_01", "not the native engine's PDF");
+    verapdf("draw: Example_01", file);
+
+    // Lines, an image drawn twice, fonts of every kind, measured
+    const other = await PDF.create({ title: "Lines and images", language: "en-CA" });
+    const p = new Page(other, draw.A4.LANDSCAPE);
+    const light = new Font(other, "Plex Sans", { weight: 300, width: 87.5, size: 10, kerning: true });
+    const mono = new Font(other, "Cascadia Mono", { weight: 600 });
+    const own = new Font(other, fs.readFileSync(path.join(here, "../fonts/IBMPlexSerif/IBMPlexSerif-Regular.otf")));
+    const [endX] = new TextLine(light, "AVATAR", { x: 40, y: 40 }).drawOn(p);
+    Math.abs(endX - 40 - light.stringWidth("AVATAR")) < 1e-3 ? pass("draw: a text line ends at its width") : fail("draw: a text line's end", `${endX}`);
+    new TextLine(mono, "let x = 1;", { x: 40, y: 60, textColor: "#336699", underline: true }).drawOn(p);
+    new TextLine(own, "Serif, a font of bytes", { x: 40, y: 80, URIAction: "https://pdfjet.com" }).drawOn(p);
+    new Line(40, 90, 400, 90).setColor("navy").setWidth(1).drawOn(p);
+    const png = new Image(other, fs.readFileSync(path.join(here, "../tests/testdata/images/plain-oddg5x7.png")));
+    png.setAltDescription("A test pattern").setLocation(40, 100).scaleBy(4).drawOn(p);
+    png.setLocation(100, 100).drawOn(p);
+    new Rect(40, 200, 100, 50).setFillColor(Color.lightgray).setCornerRadius(8).drawOn(p);
+    const lines = path.join(work, "lines.pdf");
+    const bytes = other.complete();
+    fs.writeFileSync(lines, bytes);
+    const images = (Buffer.from(bytes).toString("latin1").match(/\/Subtype \/Image/g) ?? []).length;
+    images === 1 ? pass("draw: an image drawn twice, in the PDF once") : fail("draw: an image drawn twice", `${images} images`);
+    verapdf("draw: lines, images and fonts", lines);
+
+    // Refused in their words
+    const refusedDraw = (name, fn, words) => {
+        try {
+            fn();
+            fail(`draw refuses ${name}`, "not refused");
+        } catch (e) {
+            String(e.message).includes(words) ? pass(`draw refuses ${name}`) : fail(`draw refuses ${name}`, e.message);
+        }
+    };
+    const q = await PDF.create({ title: "t" });
+    refusedDraw("a weight out of range", () => new Font(q, "Plex Sans", { weight: 1000 }), "a weight is from 100 to 900");
+    refusedDraw("a family not built in", () => new Font(q, "Plex Serif"), "is not built in: give its bytes");
+    refusedDraw("Cascadia Mono italic", () => new Font(q, "Cascadia Mono", { italic: true }), "is not built in");
+    refusedDraw("a color that is not one", () => new Rect(0, 0, 1, 1).setFillColor("blurple").drawOn(new Page(q)), "fillColor: a color");
+    refusedDraw("a setting that is not one", () => new TextLine(new Font(q, "Plex Sans"), "x", { colour: 1 }), "TextLine: no setting colour");
+    refusedDraw("an alignment that is not one", () => new TextBlock(new Font(q, "Plex Sans"), "x").setTextAlignment("justify").drawOn(new Page(q)), "alignment: left, center or right");
+    refusedDraw("a PDF made with new", () => new PDF(), "PDF: made by await PDF.create");
+    q.complete();
+    refusedDraw("a PDF completed twice", () => q.complete(), "this PDF was completed or closed");
+    refusedDraw("a drawing on a completed PDF", () => new Page(q), "this PDF was completed or closed");
+    const untitled = await PDF.create({ title: " " });
+    new Page(untitled);
+    refusedDraw("a PDF with no title", () => untitled.complete(), "title");
+}
+
 fs.rmSync(work, { recursive: true });
 console.log(failed === 0 ? "All pass." : `${failed} failed.`);
 process.exit(failed === 0 ? 0 : 1);

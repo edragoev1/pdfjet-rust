@@ -1,0 +1,307 @@
+//! The engine's objects drawn a call at a time, for @pdfjet/core/draw, the
+//! classes of TypeScript that look like Java's and C#'s (PDF, Font, Page,
+//! TextLine, TextBlock, Rect, Line, Image): each drawOn is one call of a
+//! small JSON object to a Session, the PDF being made, which draws it with
+//! the engine's TextLine, TextBlock, Rect and Image, as a Rust program would
+//! (13 December 2026). A font's and an image's bytes come apart from the
+//! JSON. The same calls natively make the same PDF, which tests the classes.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use crate::builtin_faces::{NORMAL_WIDTH, face_name};
+use crate::color_names::color_of;
+use crate::font::{FontId, f};
+use crate::image::Image;
+use crate::page::{TRANSPARENT, color_to_rgb};
+use crate::pdf::{Compliance, Pdf, PdfOptions, Pieces};
+use crate::rect::draw_rect_on;
+use crate::text_block::{Alignment, TextBlock};
+use crate::text_line::TextLine;
+
+/// A built-in face's bytes by its name (builtin_faces), or None
+pub type FaceLoader = fn(&str) -> Option<Arc<[u8]>>;
+
+/// A PDF being drawn: its fonts by the face asked for, its pages and images
+pub struct Session {
+    pdf: Pdf,
+    faces: FaceLoader,
+    built_in: HashMap<String, FontId>,
+    by_bytes: HashMap<usize, FontId>,
+    images: Vec<Image>,
+}
+
+/// The value of a key: a number, or the default without it
+fn num(op: &Value, key: &str, default: f64) -> Result<f64, String> {
+    match op.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| format!("{key}: a number")),
+    }
+}
+
+fn text<'a>(op: &'a Value, key: &str) -> Result<&'a str, String> {
+    match op.get(key) {
+        None | Some(Value::Null) => Ok(""),
+        Some(v) => v.as_str().ok_or_else(|| format!("{key}: a string")),
+    }
+}
+
+fn flag(op: &Value, key: &str) -> Result<bool, String> {
+    match op.get(key) {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(|| format!("{key}: true or false")),
+    }
+}
+
+fn index(op: &Value, key: &str) -> Result<usize, String> {
+    op.get(key).and_then(Value::as_u64).map(|n| n as usize).ok_or_else(|| format!("{key}: missing"))
+}
+
+/// A color: 0xRRGGBB as a number, "#rrggbb", a name such as "blue", or
+/// -1 or "none" for none
+fn color(op: &Value, key: &str, default: i64) -> Result<i64, String> {
+    let bad = || format!("{key}: a color, 0xRRGGBB, \"#rrggbb\" or a name such as \"blue\"");
+    match op.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(Value::Number(n)) => n.as_i64().filter(|c| (-1..=0xffffff).contains(c)).ok_or_else(bad),
+        Some(Value::String(s)) => match s.strip_prefix('#') {
+            Some(hex) if hex.len() == 6 => i64::from_str_radix(hex, 16).map_err(|_| bad()),
+            Some(_) => Err(bad()),
+            None => color_of(&s.to_ascii_lowercase()).ok_or_else(bad),
+        },
+        Some(_) => Err(bad()),
+    }
+}
+
+impl Session {
+    /// A PDF of the options: "compliance" ("PDF_A_3A_UA_1", the default,
+    /// or "PDF_UA_1"), "title", "language" (en-US unless given)
+    pub fn new(
+        options: &Value,
+        faces: FaceLoader,
+        create_date: Option<String>,
+        uuid: Option<String>,
+    ) -> Result<Session, String> {
+        let compliance = match text(options, "compliance")? {
+            "" | "PDF_A_3A_UA_1" => Compliance::PdfA3aUa1,
+            "PDF_UA_1" => Compliance::PdfUa1,
+            other => return Err(format!("compliance: PDF_A_3A_UA_1 or PDF_UA_1, not {other:?}")),
+        };
+        let mut pdf = Pdf::new(PdfOptions { compliance, create_date, uuid, ..PdfOptions::default() });
+        pdf.set_title(text(options, "title")?);
+        let language = text(options, "language")?;
+        pdf.set_language(if language.is_empty() { "en-US" } else { language });
+        Ok(Session { pdf, faces, built_in: HashMap::new(), by_bytes: HashMap::new(), images: Vec::new() })
+    }
+
+    /// A font of the bytes given, an .otf or a .ttf: its number. The same
+    /// bytes twice are one font
+    pub fn add_font(&mut self, bytes: Arc<[u8]>) -> Result<FontId, String> {
+        let key = bytes.as_ptr() as usize;
+        if let Some(&id) = self.by_bytes.get(&key) {
+            return Ok(id);
+        }
+        let id = self.pdf.add_font(bytes)?;
+        self.by_bytes.insert(key, id);
+        Ok(id)
+    }
+
+    /// An image of the bytes given, a PNG, a JPEG or a BMP: its number,
+    /// width and height in points
+    pub fn add_image(&mut self, bytes: &[u8]) -> Result<Value, String> {
+        let read = crate::image::read_image_with(bytes, false)?;
+        if read.color_space == "DeviceCMYK" {
+            return Err(crate::image::CMYK_REFUSED.to_string());
+        }
+        let image = Image::from(&mut self.pdf.core, read);
+        let (w, h) = (image.width(), image.height());
+        self.images.push(image);
+        Ok(json!({"image": self.images.len() - 1, "width": w, "height": h}))
+    }
+
+    /// A built-in font: "family" ("Plex Sans", "Cascadia Mono"), "weight"
+    /// (100 to 900), "width" (50 to 200 percent, Plex Sans) and "italic"
+    fn builtin_font(&mut self, op: &Value) -> Result<FontId, String> {
+        let family = text(op, "family")?;
+        let weight = num(op, "weight", 400.0)?;
+        let width = num(op, "width", NORMAL_WIDTH)?;
+        let italic = flag(op, "italic")?;
+        if !(100.0..=900.0).contains(&weight) {
+            return Err("a weight is from 100 to 900".into());
+        }
+        if !(50.0..=200.0).contains(&width) {
+            return Err("a width is from 50 to 200 percent".into());
+        }
+        let name = match family {
+            "Plex Sans" => face_name("IBMPlexSans", weight, width, italic),
+            "Cascadia Mono" if !italic => face_name("CascadiaMono", weight, NORMAL_WIDTH, false),
+            _ => {
+                return Err(format!(
+                    "the font \"{family}\"{} is not built in: give its bytes, new Font(pdf, bytes)",
+                    if italic { ", italic," } else { "" }
+                ));
+            }
+        };
+        if let Some(&id) = self.built_in.get(&name) {
+            return Ok(id);
+        }
+        let bytes = (self.faces)(&name).ok_or_else(|| format!("the font {family} is not in this module"))?;
+        let id = self.add_font(bytes)?;
+        self.built_in.insert(name, id);
+        Ok(id)
+    }
+
+    fn font_of(&self, op: &Value) -> Result<FontId, String> {
+        let id = index(op, "font")?;
+        if id >= self.pdf.fonts.len() {
+            return Err("font: not a font of this PDF".into());
+        }
+        Ok(id)
+    }
+
+    fn page_of(&self, op: &Value) -> Result<usize, String> {
+        let id = index(op, "page")?;
+        if id >= self.pdf.pages.len() {
+            return Err("page: not a page of this PDF".into());
+        }
+        Ok(id)
+    }
+
+    /// One call: "op" says which, the rest its values; the answer, JSON
+    pub fn call(&mut self, op: &Value) -> Result<Value, String> {
+        match text(op, "op")? {
+            "font" => Ok(json!({"font": self.builtin_font(op)?})),
+            "kerning" => {
+                let font = self.font_of(op)?;
+                self.pdf.fonts[font].set_kern_pairs(flag(op, "on")?);
+                Ok(json!({}))
+            }
+            "metrics" => {
+                let font = &self.pdf.fonts[self.font_of(op)?];
+                let size = num(op, "size", 12.0)?;
+                let runes: Vec<u32> = text(op, "text")?.chars().map(|c| c as u32).collect();
+                Ok(json!({
+                    "width": font.string_width(size, &runes),
+                    "ascent": font.get_ascent(size),
+                    "descent": font.get_descent(size),
+                    "bodyHeight": font.get_body_height(size),
+                }))
+            }
+            "page" => {
+                let page = self.pdf.new_page(num(op, "width", 612.0)?, num(op, "height", 792.0)?)?;
+                Ok(json!({"page": page}))
+            }
+            "textLine" => self.text_line(op),
+            "textBlock" => self.text_block(op),
+            "rect" => {
+                let page = self.page_of(op)?;
+                let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+                let (w, h) = (num(op, "width", 0.0)?, num(op, "height", 0.0)?);
+                let rgb = |c: i64| (c != TRANSPARENT).then(|| color_to_rgb(c));
+                let fill = rgb(color(op, "fillColor", TRANSPARENT)?);
+                let border = rgb(color(op, "borderColor", TRANSPARENT)?);
+                let border_width = num(op, "borderWidth", 0.5)?;
+                let radius = num(op, "cornerRadius", 0.0)?;
+                draw_rect_on(&mut self.pdf.page(page), x, y, w, h, radius, fill, border, border_width);
+                Ok(json!({"x": f(x + w), "y": f(y + h)}))
+            }
+            "line" => {
+                let page = self.page_of(op)?;
+                let (x1, y1) = (num(op, "x1", 0.0)?, num(op, "y1", 0.0)?);
+                let (x2, y2) = (num(op, "x2", 0.0)?, num(op, "y2", 0.0)?);
+                let mut p = self.pdf.page(page);
+                p.add_artifact_bmc();
+                p.save_graphics_state();
+                p.set_pen_color(color(op, "color", 0)?);
+                p.set_pen_width(num(op, "width", 0.5)?);
+                p.move_to(f(x1), f(y1));
+                p.line_to(f(x2), f(y2));
+                p.stroke_path();
+                p.restore_graphics_state();
+                p.add_emc();
+                Ok(json!({"x": f(x1.max(x2)), "y": f(y1.max(y2))}))
+            }
+            "image" => {
+                let page = self.page_of(op)?;
+                let id = index(op, "image")?;
+                let image = self.images.get_mut(id).ok_or("image: not an image of this PDF")?;
+                let (w, h) = (num(op, "width", 0.0)?, num(op, "height", 0.0)?);
+                if w > 0.0 && h > 0.0 {
+                    image.set_size(w, h);
+                }
+                let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+                image.set_location(x, y);
+                image.set_alt_description(text(op, "altDescription")?);
+                let (iw, ih) = (image.width(), image.height());
+                image.draw_on(&mut self.pdf.page(page));
+                Ok(json!({"x": f(x + iw), "y": f(y + ih)}))
+            }
+            other => Err(format!("op: not one, {other:?}")),
+        }
+    }
+
+    fn text_line(&mut self, op: &Value) -> Result<Value, String> {
+        let page = self.page_of(op)?;
+        let font = self.font_of(op)?;
+        let mut line = TextLine::new(font, num(op, "size", 12.0)?, text(op, "text")?);
+        line.set_location(num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+        line.set_text_color(color(op, "color", 0)?);
+        line.set_decoration_color(color(op, "decorationColor", color(op, "color", 0)?)?);
+        let structure = text(op, "structureType")?;
+        if !structure.is_empty() {
+            line.structure_type = structure.into();
+        }
+        line.language = text(op, "language")?.into();
+        let alt = text(op, "altDescription")?;
+        if !alt.is_empty() {
+            line.alt_description = Some(alt.into());
+        }
+        line.uri = text(op, "uri")?.into();
+        line.underline = flag(op, "underline")?;
+        line.strikeout = flag(op, "strikeout")?;
+        let width = line.get_width(&self.pdf.fonts);
+        let (x, y) = (line.x, line.y);
+        line.draw_on(&mut self.pdf.page(page));
+        Ok(json!({"x": f(x + width), "y": y}))
+    }
+
+    fn text_block(&mut self, op: &Value) -> Result<Value, String> {
+        let font = self.font_of(op)?;
+        let mut block = TextBlock::new(font, num(op, "size", 12.0)?, text(op, "text")?);
+        block.set_location(num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+        block.set_size(num(op, "width", 500.0)?, num(op, "height", 0.0)?);
+        block.set_padding(num(op, "padding", 0.0)?);
+        block.set_line_spacing(num(op, "lineSpacing", 1.0)?);
+        block.set_text_color(color(op, "color", 0)?);
+        block.set_border_color(color(op, "borderColor", TRANSPARENT)?);
+        block.set_border_width(num(op, "borderWidth", 0.5)?);
+        block.set_corner_radius(num(op, "cornerRadius", 0.0)?);
+        block.language = text(op, "language")?.into();
+        block.alignment = match text(op, "alignment")? {
+            "" | "left" => Alignment::Left,
+            "center" => Alignment::Center,
+            "right" => Alignment::Right,
+            other => return Err(format!("alignment: left, center or right, not {other:?}")),
+        };
+        let structure = text(op, "structureType")?;
+        if !structure.is_empty() {
+            block.structure_type = structure.into();
+        }
+        block.underline = flag(op, "underline")?;
+        block.strikeout = flag(op, "strikeout")?;
+        if flag(op, "measure")? {
+            let h = block.get_height(&self.pdf.fonts);
+            return Ok(json!({"height": h}));
+        }
+        let page = self.page_of(op)?;
+        let (x, y) = block.draw_on(&mut self.pdf.page(page));
+        Ok(json!({"x": x, "y": y}))
+    }
+
+    /// The PDF, in its pieces
+    pub fn complete(self) -> Result<Pieces, String> {
+        self.pdf.complete()
+    }
+}

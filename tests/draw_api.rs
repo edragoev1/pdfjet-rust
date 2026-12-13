@@ -1,0 +1,89 @@
+//! The drawing API's session (draw_api), as @pdfjet/core/draw calls it:
+//! its calls make the same PDF as the engine's objects drawn directly, and
+//! what is not right is refused in its words.
+
+use std::sync::{Arc, OnceLock};
+
+use pdfjet::builtin_faces::BuiltinFonts;
+use pdfjet::draw_api::Session;
+use pdfjet::pdf::{Compliance, Pdf, PdfOptions, joined};
+use pdfjet::rect::draw_rect_on;
+use pdfjet::text_block::TextBlock;
+use pdfjet::text_line::TextLine;
+use serde_json::json;
+
+fn face(name: &str) -> Option<Arc<[u8]>> {
+    static FONTS: OnceLock<BuiltinFonts> = OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            BuiltinFonts::from_folder(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts")).unwrap()
+        })
+        .face(name)
+}
+
+const DATE: &str = "2026-12-13T12:00:00Z";
+const UUID: &str = "0123456789abcdef0123456789abcdef";
+
+#[test]
+fn the_sessions_calls_draw_as_the_engines_objects() {
+    let mut s =
+        Session::new(&json!({"title": "Drawn", "language": "en-US"}), face, Some(DATE.into()), Some(UUID.into()))
+            .unwrap();
+    let font = s.call(&json!({"op": "font", "family": "Plex Sans", "weight": 600})).unwrap()["font"].clone();
+    let page = s.call(&json!({"op": "page", "width": 612, "height": 792})).unwrap()["page"].clone();
+    s.call(&json!({"op": "textLine", "page": page, "font": font, "size": 18, "text": "Heading", "x": 50, "y": 40,
+        "structureType": "H1"}))
+        .unwrap();
+    let end = s
+        .call(&json!({"op": "textBlock", "page": page, "font": font, "size": 12, "text": "A block, underlined.",
+            "x": 50, "y": 60, "width": 300, "padding": 5, "borderColor": "blue", "underline": true}))
+        .unwrap();
+    s.call(&json!({"op": "rect", "page": page, "x": end["x"], "y": end["y"], "width": 20, "height": 20,
+        "fillColor": 0xff0000}))
+        .unwrap();
+    let drawn = joined(s.complete().unwrap());
+
+    let options = PdfOptions {
+        compliance: Compliance::PdfA3aUa1,
+        create_date: Some(DATE.into()),
+        uuid: Some(UUID.into()),
+        ..PdfOptions::default()
+    };
+    let mut pdf = Pdf::new(options);
+    pdf.set_title("Drawn");
+    pdf.set_language("en-US");
+    let font = pdf.add_font(face("IBMPlexSans-SemiBold").unwrap()).unwrap();
+    let page = pdf.new_page(612.0, 792.0).unwrap();
+    let mut line = TextLine::new(font, 18.0, "Heading");
+    line.structure_type = "H1".into();
+    line.set_location(50.0, 40.0);
+    line.draw_on(&mut pdf.page(page));
+    let mut block = TextBlock::new(font, 12.0, "A block, underlined.");
+    block.set_location(50.0, 60.0);
+    block.set_size(300.0, 0.0);
+    block.set_padding(5.0);
+    block.set_border_color(0x0000ff);
+    block.underline = true;
+    let (x, y) = block.draw_on(&mut pdf.page(page));
+    draw_rect_on(&mut pdf.page(page), x, y, 20.0, 20.0, 0.0, Some([1.0, 0.0, 0.0]), None, 0.5);
+    assert!(drawn == joined(pdf.complete().unwrap()), "the session's PDF is not the engine's objects'");
+}
+
+#[test]
+fn what_is_not_right_is_refused_in_its_words() {
+    let mut s = Session::new(&json!({"title": "t"}), face, None, None).unwrap();
+    let refused = |s: &mut Session, op: serde_json::Value| s.call(&op).unwrap_err();
+    assert_eq!(
+        refused(&mut s, json!({"op": "font", "family": "Plex Sans", "weight": 50})),
+        "a weight is from 100 to 900"
+    );
+    assert!(refused(&mut s, json!({"op": "font", "family": "Plex Serif"})).contains("is not built in"));
+    assert_eq!(refused(&mut s, json!({"op": "page", "width": "wide"})), "width: a number");
+    assert_eq!(refused(&mut s, json!({"op": "textLine", "page": 0, "font": 0})), "page: not a page of this PDF");
+    assert_eq!(refused(&mut s, json!({"op": "flyTo"})), "op: not one, \"flyTo\"");
+    let page = s.call(&json!({"op": "page"})).unwrap()["page"].clone();
+    assert!(
+        refused(&mut s, json!({"op": "rect", "page": page, "borderColor": "#12"})).starts_with("borderColor: a color")
+    );
+    assert!(Session::new(&json!({"compliance": "PDF_A_1B"}), face, None, None).is_err());
+}

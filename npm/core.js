@@ -733,3 +733,118 @@ async function signDocument(pdfBytes, options) {
     }
     throw new PdfjetError("sign: the SignedData did not fit in its room");
 }
+
+// @pdfjet/core/draw: a PDF drawn a call at a time (wasm.rs's draw_*), each
+// call a small JSON; the module's answer is JSON, or the words of a refusal.
+// A PDF belongs to the instance it was made in: after a fault of the engine
+// it is gone, and said so.
+
+const drawsIn = () => {
+    if (exports === null) throw new Error("PDFjet: the WebAssembly module is not loaded yet");
+    if (typeof exports.draw_new !== "function") {
+        throw new PdfjetError(
+            "This WebAssembly module has no drawing API (@pdfjet/core/draw): install the module of this @pdfjet/core",
+        );
+    }
+    return exports;
+};
+
+function answerOf(code) {
+    const text = new TextDecoder().decode(takeResult());
+    if (code !== 0) throw new PdfjetError(text);
+    return JSON.parse(text);
+}
+
+function inModule(module, call) {
+    if (module !== exports) {
+        throw new PdfjetError(
+            "PDFjet's engine was started again after a fault, or another module was loaded: " +
+                "this PDF is gone; make it again",
+        );
+    }
+    try {
+        return call(module);
+    } catch (e) {
+        throw stopped(e);
+    }
+}
+
+const releaseDraws = new FinalizationRegistry(({ module, n }) => {
+    try {
+        module.deref()?.draw_free(n);
+    } catch {
+        // An instance that stopped: its memory goes with it
+    }
+});
+
+/** A PDF in the module: [the module, its number], let go when its owner is collected */
+export function drawNew(owner, options) {
+    const module = drawsIn();
+    const json = utf8.encode(JSON.stringify(options));
+    const date = utf8.encode(new Date().toISOString().replace(/\.\d+Z$/, "Z"));
+    const id = utf8.encode(uuid());
+    const n = inModule(module, () => {
+        const pj = put(json);
+        const pd = put(date);
+        const pu = put(id);
+        try {
+            return answerOf(module.draw_new(pj, json.length, pd, date.length, pu, id.length)).pdf;
+        } finally {
+            module.dealloc(pj, json.length);
+            module.dealloc(pd, date.length);
+            module.dealloc(pu, id.length);
+        }
+    });
+    releaseDraws.register(owner, { module: new WeakRef(module), n }, owner);
+    return [module, n];
+}
+
+export function drawCall([module, n], op) {
+    const json = utf8.encode(JSON.stringify(op));
+    return inModule(module, () => {
+        const p = put(json);
+        try {
+            return answerOf(module.draw_call(n, p, json.length));
+        } finally {
+            module.dealloc(p, json.length);
+        }
+    });
+}
+
+export function drawFont([module, n], font) {
+    return inModule(module, () => {
+        if (font instanceof PreparedFont) {
+            return answerOf(module.draw_use_font(n, font.numberIn(module, module.kept_font))).font;
+        }
+        const bytes = bytesOf(font, "new Font(pdf, bytes)");
+        // The room the module made, which it keeps: not freed here
+        return answerOf(module.draw_add_font(n, put(bytes), bytes.length)).font;
+    });
+}
+
+export function drawImage([module, n], image) {
+    const bytes = bytesOf(image, "new Image(pdf, bytes)");
+    return inModule(module, () => {
+        const p = put(bytes);
+        try {
+            return answerOf(module.draw_add_image(n, p, bytes.length));
+        } finally {
+            module.dealloc(p, bytes.length);
+        }
+    });
+}
+
+export function drawComplete(owner, [module, n]) {
+    return inModule(module, () => {
+        releaseDraws.unregister(owner);
+        const code = module.draw_complete(n);
+        const out = takeResult();
+        if (code !== 0) throw new PdfjetError(new TextDecoder().decode(out));
+        return out;
+    });
+}
+
+export function drawClose(owner, [module, n]) {
+    releaseDraws.unregister(owner);
+    if (module === exports) module.draw_free(n);
+}
