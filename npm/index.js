@@ -14,7 +14,10 @@ let loading = null;
 // new instance if the engine stops
 async function instantiate(source) {
     let module = source instanceof WebAssembly.Module ? source : null;
-    if (module === null && typeof Response !== "undefined" && source instanceof Response) {
+    // Bytes are compiled as they are, Response not looked at: in Node the
+    // first look at it loads Node's fetch, 17 ms of a first pdf()'s 45
+    const bytes = source instanceof ArrayBuffer || ArrayBuffer.isView(source);
+    if (module === null && !bytes && typeof Response !== "undefined" && source instanceof Response) {
         if (!source.ok) throw new Error(`PDFjet: the WebAssembly module was not loaded: ${source.status} ${source.url}`);
         // Streaming needs the server to say application/wasm; without it,
         // the bytes read whole
