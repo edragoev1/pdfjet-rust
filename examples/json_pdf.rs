@@ -1,10 +1,13 @@
 //! A document of PDFjet's JSON drawn by the Rust engine (src/flow.rs): its
 //! images are the files of the JSON's folder, by their names without the
 //! extension (logo.svg is "logo"); the files it attaches are those of the
-//! folder by their names (data.csv is "data.csv").
+//! folder by their names (data.csv is "data.csv"). Its fonts are those of
+//! @pdfjet/core's module: Plex Sans and Cascadia Mono instances of their
+//! variable fonts (BuiltinFonts); Plex Serif the static files of fonts/.
 //!
 //!   cargo run --release --example json_pdf <document.json> <out.pdf>
 
+use pdfjet::builtin_faces::BuiltinFonts;
 use pdfjet::flow::write_json;
 use pdfjet::pdf::{PdfOptions, joined};
 use std::collections::HashMap;
@@ -27,8 +30,12 @@ fn main() {
         }
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let builtin = BuiltinFonts::from_folder(&root.join("fonts")).unwrap();
     let fonts = |name: &str| -> Result<Arc<[u8]>, String> {
         let family = name.split('-').next().unwrap();
+        if family != "IBMPlexSerif" {
+            return builtin.face(name).ok_or_else(|| format!("{name}: not built in"));
+        }
         std::fs::read(root.join(format!("fonts/{family}/{name}.otf")))
             .map(Into::into)
             .map_err(|e| format!("{name}: {e}"))

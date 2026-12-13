@@ -8,7 +8,7 @@
 export type Language = string;
 /** "#1a2b3c" */
 export type Color = string;
-/** "Plex Sans" (the default) and "Cascadia Mono", built in; "Plex Serif" or any id of a font given as bytes (@pdfjet/core/fonts/ has Plex Serif's faces). */
+/** "Plex Sans" (the default) and "Cascadia Mono", built in, every weight of each; "Plex Serif" or any id of a font given as bytes (@pdfjet/core/fonts/ has Plex Serif's faces). */
 export type Font = "Plex Sans" | "Plex Serif" | "Cascadia Mono" | (string & {});
 export type Align = "left" | "center" | "right";
 export type TextAlign = Align | "justify";
@@ -16,6 +16,10 @@ export type TextAlign = Align | "justify";
 /** What a run, or a paragraph or heading for its runs, may set. */
 export interface Look {
     bold?: boolean;
+    /** 100 (thin) to 900 (black): 400 regular, 600 semibold, 700 bold. Plex Sans and Cascadia Mono, built in, have every weight to 700; a font given has its regular and bold faces, the bold from 600. Sets bold, as bold sets it. */
+    weight?: number;
+    /** Percent of the font's normal width: Plex Sans, built in, from 85 (condensed) to 100. */
+    width?: number;
     italic?: boolean;
     /** A line through the text. */
     strikethrough?: boolean;
@@ -182,6 +186,10 @@ export interface Style {
     size?: number;
     color?: Color;
     bold?: boolean;
+    /** 100 (thin) to 900 (black): 400 regular, 600 semibold, 700 bold. Plex Sans and Cascadia Mono, built in, have every weight to 700; a font given has its regular and bold faces, the bold from 600. Sets bold, as bold sets it. */
+    weight?: number;
+    /** Percent of the font's normal width: Plex Sans, built in, from 85 (condensed) to 100. */
+    width?: number;
     italic?: boolean;
     lineHeight?: number;
     spaceAfter?: number;

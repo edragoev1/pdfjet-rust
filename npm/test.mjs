@@ -102,11 +102,27 @@ const code = path.join(work, "markdown-code.pdf");
 fs.writeFileSync(code, await pdf({ title: "Code", language: "en-US", content: [{ markdown: "## Using `sign()`\n\nPlain `code`, *italic `code`*, ***bold italic `code`***.\n\n```\n  indented\n```" }] }));
 verapdf("markdown-code", code);
 const codeFonts = execFileSync("pdffonts", [code], { encoding: "utf8" });
-codeFonts.includes("CascadiaMono-Regular") && codeFonts.includes("CascadiaMono-Bold") && !codeFonts.includes("CascadiaMono-Italic")
+codeFonts.includes("CascadiaMono-Regular") && codeFonts.includes("CascadiaMonoRoman_700wght") && !codeFonts.includes("CascadiaMono-Italic")
     ? pass("markdown-code: Cascadia Mono regular and bold, italic code upright") : fail("markdown-code", codeFonts);
 const own = path.join(work, "own-mono.pdf");
 fs.writeFileSync(own, await pdf({ title: "Own", language: "en-US", content: [{ paragraph: [{ text: "italic code", font: "Cascadia Mono", italic: true }] }] }, { fonts: { "Cascadia Mono": { italic: packaged("CascadiaMono-Italic") } } }));
 execFileSync("pdffonts", [own], { encoding: "utf8" }).includes("CascadiaMono-Italic") ? pass("own-mono: a font given by a built-in name is used") : fail("own-mono", "not the given italic");
+
+// 2a'. The built-in faces' weights and widths: instances of the variable
+// fonts, Plex Sans's and Cascadia Mono's; bold in a body of 350 is 700, and
+// 900, past Plex Sans's 700, is the face of 700
+const weights = path.join(work, "weights.pdf");
+fs.writeFileSync(weights, await pdf({ title: "Weights", language: "en-US", styles: { body: { weight: 350 } }, content: [
+    { heading: "Semibold", level: 2, weight: 600 },
+    { paragraph: [{ text: "Light, " }, { text: "bold", bold: true }, { text: ", " }, { text: "italic", italic: true }] },
+    { paragraph: "Condensed", width: 87.5 },
+    { paragraph: "Black", weight: 900 },
+    { paragraph: [{ text: "light code", font: "Cascadia Mono", weight: 250 }] },
+] }));
+verapdf("weights", weights);
+const weightFonts = execFileSync("pdffonts", [weights], { encoding: "utf8" }).split("\n").slice(2).filter(Boolean).map((l) => l.split(/\s+/)[0].replace(/^[A-Z]{6}\+/, "")).sort();
+isDeepStrictEqual(weightFonts, ["CascadiaMonoRoman_250wght", "IBMPlexSansVar-Bold", "IBMPlexSansVar-SmBld", "IBMPlexSansVarItalic_350wght", "IBMPlexSansVarRoman_350wght", "IBMPlexSansVarRoman_350wght_87.5wdth"])
+    ? pass("weights: every weight and width an instance, 900 the face of 700") : fail("weights", weightFonts.join(" "));
 
 // 2b. Fonts as their makers ship them: CID-keyed CFF (Japanese), CFF with
 // subroutines (IBM Plex as IBM ships it), TrueType (DejaVu, when the system
@@ -295,6 +311,8 @@ async function refused(name, document, options, words) {
 const italic = { ...doc, content: [{ paragraph: [{ text: "italic", font: "myserif", italic: true }] }] };
 await refused("face-missing", italic, { fonts: { myserif: serif } }, 'the font "myserif" was given without its italic face');
 await refused("font-not-given", doc, {}, 'the font "myserif" is not one of');
+await refused("weight-out-of-range", { ...doc, content: [{ paragraph: "x", weight: 1000 }] }, {}, "a weight is from 100 to 900");
+await refused("width-out-of-range", { ...doc, content: [{ paragraph: "x", width: 30 }] }, {}, "a width is from 50 to 200 percent");
 await refused("serif-not-built-in", serifDoc, {}, 'the font "Plex Serif" is not built into this module: give it in the fonts of the options, { "Plex Serif": { regular, bold, italic, boldItalic } }, from @pdfjet/core/fonts/IBMPlexSerif-*.otf');
 await refused("not-a-font", doc, { fonts: { myserif: new TextEncoder().encode("not a font at all") } }, "The font file is not one PDFjet can read");
 await refused("variable-axis-unknown", doc, { fonts: { myserif: { variable: plexVariable, axes: { wdht: 90 } } } }, "fonts.myserif: The font has no axis wdht: its axes are wght, wdth.");

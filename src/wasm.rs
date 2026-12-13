@@ -28,30 +28,24 @@ thread_local! {
     static DOC_PREPARED: RefCell<HashMap<String, Arc<crate::image::ImageData>>> = RefCell::new(HashMap::new());
 }
 
+/// The variable fonts in the module: IBM Plex Sans upright and italic
+/// (weight 100 to 700, width 85 to 100), the family of nearly every
+/// document made by a program, and Cascadia Mono upright (weight 200 to
+/// 700), for Markdown's code (bold in a heading). Each face is an instance
+/// of one (builtin_faces), made the first time it is asked for and kept
+/// (13 December 2026: in place of 4 static faces of Plex Sans and 2 of
+/// Cascadia Mono; 714 KB of fonts compressed before, 905 KB after, for
+/// every weight). Plex Serif and Cascadia Mono's italics, which few
+/// documents use, are files of the package (npm/fonts), given in the
+/// options as any font; PDFjet Pro's module carries them
 #[cfg(feature = "bundled-fonts")]
-macro_rules! bundled {
-    ($($family:literal / $name:literal),* $(,)?) => {
-        &[$(($name, include_bytes!(concat!("../fonts/", $family, "/", $name, ".otf")) as &[u8])),*]
-    };
-}
-
-/// The faces in the module, by their files' names: Plex Sans, the family
-/// of nearly every document made by a program, and Cascadia Mono upright,
-/// for Markdown's code (bold in a heading). Plex Serif and Cascadia Mono's
-/// italics, which few documents use, are files of the package (npm/fonts),
-/// given in the options as any font; PDFjet Pro's module carries them
-/// (7 December 2026: the module 1.97 MB compressed before, 1.34 MB after)
-#[cfg(feature = "bundled-fonts")]
-const BUNDLED: &[(&str, &[u8])] = bundled![
-    "IBMPlexSans" / "IBMPlexSans-Regular",
-    "IBMPlexSans" / "IBMPlexSans-Bold",
-    "IBMPlexSans" / "IBMPlexSans-Italic",
-    "IBMPlexSans" / "IBMPlexSans-BoldItalic",
-    "CascadiaMono" / "CascadiaMono-Regular",
-    "CascadiaMono" / "CascadiaMono-Bold",
-];
+const BUNDLED: Option<[&[u8]; 3]> = Some([
+    include_bytes!("../fonts/IBMPlexSansVar/IBM Plex Sans Var-Roman.ttf"),
+    include_bytes!("../fonts/IBMPlexSansVar/IBM Plex Sans Var-Italic.ttf"),
+    include_bytes!("../fonts/CascadiaMonoVar/CascadiaMono.ttf"),
+]);
 #[cfg(not(feature = "bundled-fonts"))]
-const BUNDLED: &[(&str, &[u8])] = &[];
+const BUNDLED: Option<[&[u8]; 3]> = None;
 
 /// Room for n bytes, which JavaScript fills
 /// The version of the module's interface with npm's core.js: the
@@ -422,18 +416,21 @@ pub unsafe extern "C" fn write_document(
     code
 }
 
-/// A bundled face's bytes, made into one Arc for good the first time, so
-/// that the fonts read from them are read once (font.rs's caches are by the
-/// bytes' address: an Arc made for each document missed them, and each
-/// document's fonts stayed, 0.85 MB a document, 2 December 2026)
+/// A built-in face's bytes, by its name (builtin_faces): the instance of
+/// its variable font at its weight and width, made the first time and kept,
+/// up to 4 MB of instances of each font, so that the same Arc is given
+/// again while it is kept (font.rs's caches are by the bytes' address: an
+/// Arc made for each document missed them, and each document's fonts
+/// stayed, 0.85 MB a document, 2 December 2026); None for a face the
+/// module has not, such as Cascadia Mono's italic
 fn bundled_face(name: &str) -> Option<Arc<[u8]>> {
-    type Faces = Vec<(&'static str, Arc<[u8]>)>;
-    static FACES: std::sync::OnceLock<Faces> = std::sync::OnceLock::new();
-    FACES
-        .get_or_init(|| BUNDLED.iter().map(|(n, b)| (*n, Arc::from(*b))).collect())
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|(_, b)| b.clone())
+    use crate::builtin_faces::BuiltinFonts;
+    use std::borrow::Cow::Borrowed;
+    static FONTS: std::sync::OnceLock<Option<BuiltinFonts>> = std::sync::OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        BUNDLED.map(|[sans, italic, mono]| BuiltinFonts::new(Borrowed(sans), Borrowed(italic), Borrowed(mono)))
+    });
+    fonts.as_ref()?.face(name)
 }
 
 /// The pieces of the result, the PDF or the words of its refusal: their

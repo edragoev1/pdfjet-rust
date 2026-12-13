@@ -85,6 +85,18 @@
       "exclusiveMinimum": 0,
       "maximum": 500
     },
+    "weight": {
+      "description": "The weight of the font, 100 (thin) to 900 (black): 400 is regular, 600 semibold, 700 bold. Plex Sans and Cascadia Mono, built in, have every weight from 100 and 200 to 700, a weight past them their nearest; a font given has its regular and bold faces, the bold from 600 on. It sets bold (from 600) and bold sets it (700, or 400).",
+      "type": "number",
+      "minimum": 100,
+      "maximum": 900
+    },
+    "width": {
+      "description": "The width of the font, in percent of its normal width: Plex Sans, built in, from 85 (condensed) to 100. A width past them is their nearest; a font of no width axis is drawn at its own.",
+      "type": "number",
+      "minimum": 50,
+      "maximum": 200
+    },
     "align": {
       "enum": [
         "left",
@@ -163,6 +175,12 @@
         "bold": {
           "type": "boolean"
         },
+        "weight": {
+          "$ref": "#/$defs/weight"
+        },
+        "width": {
+          "$ref": "#/$defs/width"
+        },
         "italic": {
           "type": "boolean"
         },
@@ -228,6 +246,12 @@
         "bold": {
           "type": "boolean"
         },
+        "weight": {
+          "$ref": "#/$defs/weight"
+        },
+        "width": {
+          "$ref": "#/$defs/width"
+        },
         "italic": {
           "type": "boolean"
         },
@@ -268,6 +292,12 @@
         },
         "bold": {
           "type": "boolean"
+        },
+        "weight": {
+          "$ref": "#/$defs/weight"
+        },
+        "width": {
+          "$ref": "#/$defs/width"
         },
         "italic": {
           "type": "boolean"
@@ -1106,6 +1136,12 @@
         "bold": {
           "type": "boolean"
         },
+        "weight": {
+          "$ref": "#/$defs/weight"
+        },
+        "width": {
+          "$ref": "#/$defs/width"
+        },
         "italic": {
           "type": "boolean"
         },
@@ -1264,6 +1300,12 @@
         },
         "bold": {
           "type": "boolean"
+        },
+        "weight": {
+          "$ref": "#/$defs/weight"
+        },
+        "width": {
+          "$ref": "#/$defs/width"
         },
         "italic": {
           "type": "boolean"

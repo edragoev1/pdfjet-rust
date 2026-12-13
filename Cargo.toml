@@ -6,7 +6,7 @@ homepage = "https://pdfjet.com/javascript/"
 readme = "README.md"
 keywords = ["pdf", "pdf-ua", "pdf-a", "accessibility", "wasm"]
 categories = ["encoding", "text-processing", "wasm"]
-include = ["src/**", "fonts/**/*.otf", "fonts/**/*.txt", "Cargo.toml", "LICENSE", "README.md"]
+include = ["src/**", "fonts/**/*.otf", "fonts/**/*.ttf", "fonts/**/*.txt", "Cargo.toml", "LICENSE", "README.md"]
 version = "1.0.9"
 license = "MIT"
 edition = "2024"
@@ -20,9 +20,9 @@ lto = true
 codegen-units = 1
 
 [features]
-# The 12 faces of fonts/ (Plex Sans, Plex Serif, Cascadia Mono; regular,
-# bold, italic, bold italic) inside the module, for PDFjet's JSON: the npm
-# package's build
+# The variable fonts of fonts/ (Plex Sans upright and italic, Cascadia
+# Mono upright) inside the module, every weight of each an instance of
+# them, for PDFjet's JSON: the npm package's build
 bundled-fonts = []
 # Encryption with AES-256, and reading encrypted PDFs (RC4,
 # AES-128 and AES-256), for PDFjet Write's passwords: the crates of

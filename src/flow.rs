@@ -21,6 +21,7 @@ use crate::bar_chart::{BarChart, ChartFonts, Highlight};
 use crate::barcode::{BAR_HEIGHT, Kind, LONG_BARS, Place, linear};
 use crate::bidi::{is_right_to_left_paragraph, reorder_visually_origins};
 use crate::big_table::{BigTable, TablePages};
+use crate::builtin_faces::{NORMAL_WIDTH, face_name};
 use crate::draw::FontLoader;
 use crate::font::{Font, FontId, f, runes_of};
 use crate::image::{Image, read_image_with};
@@ -60,6 +61,14 @@ struct Look {
     size: f64,
     color: i64,
     bold: bool,
+    /// The weight "weight" set, 100 to 900; None for bold's, 400 or 700.
+    /// It stays the weight while bold is as it sets it: a face asked for
+    /// bold, or not, of another is bold's (a table's header in a body of
+    /// 350 is 700)
+    weight: Option<f64>,
+    /// The width "width" set, in percent of the normal, 50 to 200; None
+    /// for the normal, 100
+    width: Option<f64>,
     italic: bool,
     link: String,
     language: String,
@@ -97,6 +106,15 @@ impl Look {
         }
         if let Some(v) = o.get("bold") {
             l.bold = v.as_bool().ok_or("bold is true or false")?;
+            l.weight = None;
+        }
+        if let Some(v) = o.get("weight") {
+            let w = v.as_f64().filter(|w| (100.0..=900.0).contains(w)).ok_or("a weight is from 100 to 900")?;
+            (l.weight, l.bold) = (Some(w), w >= 600.0);
+        }
+        if let Some(v) = o.get("width") {
+            let w = v.as_f64().filter(|w| (50.0..=200.0).contains(w)).ok_or("a width is from 50 to 200 percent")?;
+            l.width = Some(w);
         }
         if let Some(v) = o.get("italic") {
             l.italic = v.as_bool().ok_or("italic is true or false")?;
@@ -113,31 +131,44 @@ impl Look {
         }
         Ok(l)
     }
+
+    /// The weight of its face: the one "weight" set, or bold's
+    fn weight(&self) -> f64 {
+        match self.weight {
+            Some(w) if (w >= 600.0) == self.bold => w,
+            _ if self.bold => 700.0,
+            _ => 400.0,
+        }
+    }
+
+    /// The width of its face, in percent of the normal
+    fn width(&self) -> f64 {
+        self.width.unwrap_or(NORMAL_WIDTH)
+    }
 }
 
-/// The file of a bundled face, IBMPlexSans-Bold; None for a family that is
-/// not bundled
-fn face_file(family: &str, bold: bool, italic: bool) -> Option<String> {
-    let file = match family {
-        "Plex Sans" => "IBMPlexSans",
-        "Plex Serif" => "IBMPlexSerif",
-        "Cascadia Mono" => "CascadiaMono",
+/// The name of a built-in face, IBMPlexSans-Bold or
+/// IBMPlexSans-wght350-wdth87.5 (builtin_faces); None for a family that
+/// is not built in. Plex Serif's faces are of static files, regular and
+/// bold: its weight is bold's
+fn face_file(family: &str, look: &Look, italic: bool) -> Option<String> {
+    let (file, weight, width) = match family {
+        "Plex Sans" => ("IBMPlexSans", look.weight(), look.width()),
+        "Cascadia Mono" => ("CascadiaMono", look.weight(), NORMAL_WIDTH),
+        "Plex Serif" => ("IBMPlexSerif", if look.bold { 700.0 } else { 400.0 }, NORMAL_WIDTH),
         _ => return None,
     };
-    let face = match (bold, italic) {
-        (false, false) => "Regular",
-        (true, false) => "Bold",
-        (false, true) => "Italic",
-        (true, true) => "BoldItalic",
-    };
-    Some(format!("{file}-{face}"))
+    Some(face_name(file, weight, width, italic))
 }
 
 /// The refusal of a built-in family whose faces the module does not carry,
 /// such as Plex Serif in @pdfjet/core's, which PDFjet Pro's carries
 fn not_built_in(family: &str) -> String {
-    let file = face_file(family, false, false).unwrap_or_default();
-    let file = file.trim_end_matches("-Regular");
+    let file = match family {
+        "Plex Sans" => "IBMPlexSans",
+        "Plex Serif" => "IBMPlexSerif",
+        _ => "CascadiaMono",
+    };
     format!(
         "the font \"{family}\" is not built into this module: give it in the fonts of the options, {{ \"{family}\": {{ regular, bold, italic, boldItalic }} }}, from @pdfjet/core/fonts/{file}-*.otf"
     )
@@ -196,7 +227,12 @@ struct Flow<'a> {
     loader: FontLoader<'a>,
     images: &'a HashMap<String, Vec<u8>>,
     user_fonts: &'a HashMap<String, Arc<[u8]>>,
-    faces: HashMap<(String, bool, bool), FontId>,
+    /// The faces added, by family, weight, width and slant
+    faces: HashMap<(String, u64, u64, bool), FontId>,
+    /// The faces added, by their bytes' address: one asked for again by
+    /// another weight, such as 900 of a font whose heaviest is 700, is the
+    /// one added
+    faces_by_bytes: HashMap<usize, FontId>,
     styles: Map<String, Value>,
     body: Look,
     page_size: (f64, f64),
@@ -253,21 +289,21 @@ impl<'a> Flow<'a> {
     }
 
     fn face(&mut self, pdf: &mut Pdf, look: &Look) -> Result<FontId, String> {
-        let key = (look.family.clone(), look.bold, look.italic);
+        let key = (look.family.clone(), look.weight().to_bits(), look.width().to_bits(), look.italic);
         if let Some(id) = self.faces.get(&key) {
             return Ok(*id);
         }
         let family = &look.family;
         let user_key = user_face_key(family, look.bold, look.italic);
         let given = self.user_fonts.contains_key(&user_key) || self.user_fonts.contains_key(family.as_str());
-        let bytes = match face_file(family, look.bold, look.italic) {
+        let bytes = match face_file(family, look, look.italic) {
             // A font given by the name of a built-in family is the one used
             Some(file) if !given => match (self.loader)(&file) {
                 Ok(b) => b,
                 // The module of @pdfjet/core carries Cascadia Mono upright
                 // only, for Markdown's code: its italics are drawn upright
                 Err(_) if family == "Cascadia Mono" && look.italic => {
-                    let upright = face_file(family, look.bold, false).unwrap_or_default();
+                    let upright = face_file(family, look, false).unwrap_or_default();
                     (self.loader)(&upright).map_err(|_| not_built_in(family))?
                 }
                 Err(_) => return Err(not_built_in(family)),
@@ -285,7 +321,13 @@ impl<'a> Flow<'a> {
                 }
             }
         };
+        let address = bytes.as_ptr() as usize;
+        if let Some(&id) = self.faces_by_bytes.get(&address) {
+            self.faces.insert(key, id);
+            return Ok(id);
+        }
         let id = pdf.add_font(bytes).map_err(|e| format!("the font \"{}\": {e}", look.family))?;
+        self.faces_by_bytes.insert(address, id);
         pdf.fonts[id].size = look.size;
         if look.family != "Cascadia Mono" && pdf.kerning {
             pdf.fonts[id].set_kern_pairs(true);
@@ -1066,6 +1108,8 @@ impl<'a> Flow<'a> {
                     let k = match looks.iter().position(|o| {
                         o.family == l.family
                             && o.bold == l.bold
+                            && o.weight() == l.weight()
+                            && o.width() == l.width()
                             && o.italic == l.italic
                             && o.color == l.color
                             && o.link == l.link
@@ -2957,6 +3001,8 @@ pub fn write_json_with(
         size: BODY_SIZE,
         color: TEXT_COLOR,
         bold: false,
+        weight: None,
+        width: None,
         italic: false,
         link: String::new(),
         language: language.into(),
@@ -2967,6 +3013,7 @@ pub fn write_json_with(
         images,
         user_fonts,
         faces: HashMap::new(),
+        faces_by_bytes: HashMap::new(),
         styles,
         body: base.clone(),
         page_size: size,
