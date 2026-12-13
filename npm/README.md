@@ -396,6 +396,35 @@ Images are SVG, PNG of every kind, and JPEG in gray or RGB of up to 250
 million pixels. A CMYK JPEG is refused, since the PDFs are PDF/A in sRGB:
 save it as RGB.
 
+**Many documents with the same fonts and images,** a server's invoices or
+a batch of letters: prepare them once, and give what `prepareFont` and
+`prepareImage` return in place of the bytes. A prepared font is copied
+into the engine and parsed once, not for each document; a prepared PNG,
+JPEG or BMP is decoded and compressed once, at the first document that
+draws it (an SVG is still read by each). Each PDF is the same as with the
+bytes, and still embeds only the characters it draws. On a one-page
+invoice with a PNG logo this makes the PDF about twice as fast.
+
+```ts
+import { readFile, writeFile } from "node:fs/promises";
+import { type Document, pdf, prepareFont, prepareImage } from "@pdfjet/core";
+
+const logo = prepareImage(await readFile("logo.png"));
+const brand = { regular: prepareFont(await readFile("Brand-Regular.otf")),
+                bold: prepareFont(await readFile("Brand-Bold.otf")) };
+const invoices = [{ number: "1042", total: "4,859.00" }, { number: "1043", total: "312.50" }];
+for (const invoice of invoices) {
+  const document: Document = {
+    title: `Invoice ${invoice.number}`, language: "en-US", styles: { body: { font: "brand" } },
+    content: [{ image: "logo", alt: "Brand", width: 112 }, { paragraph: `Total: ${invoice.total}` }],
+  };
+  await writeFile(`invoice-${invoice.number}.pdf`, await pdf(document, { images: { logo }, fonts: { brand } }));
+}
+```
+
+The bytes are copied when prepared, so a change to them after does not
+show; what was prepared is let go when nothing uses it any more.
+
 ### Attached files
 
 A PDF/A-3 document can carry files: the data behind a table, the XML of an

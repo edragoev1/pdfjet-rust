@@ -1642,11 +1642,17 @@ impl<'a> Flow<'a> {
             self.y = f(self.y + h);
         } else {
             if !self.made.contains_key(id) {
-                let read = read_image_with(data, self.low_memory).map_err(|e| format!("{path}: {e}"))?;
-                if read.color_space == "DeviceCMYK" {
-                    return Err(format!("{path}: {}", crate::image::CMYK_REFUSED));
-                }
-                let image = Image::from(&mut pdf.core, read);
+                // An image read before the document (prepareImage) is
+                // drawn from what was read: its samples copied, not read again
+                let image = if let Some(read) = crate::image::prepared_image(id) {
+                    Image::new(&mut pdf.core, &read)
+                } else {
+                    let read = read_image_with(data, self.low_memory).map_err(|e| format!("{path}: {e}"))?;
+                    if read.color_space == "DeviceCMYK" {
+                        return Err(format!("{path}: {}", crate::image::CMYK_REFUSED));
+                    }
+                    Image::from(&mut pdf.core, read)
+                };
                 self.made.insert(id.to_string(), image);
             }
             let mut image = self.made[id].clone();

@@ -285,10 +285,10 @@ export type Bytes = Uint8Array | ArrayBuffer | ArrayBufferView;
 
 /** A font's faces, each an .otf; one of them is enough for a font used in it alone. */
 export interface FontFaces {
-    regular?: Bytes | VariableFace;
-    bold?: Bytes | VariableFace;
-    italic?: Bytes | VariableFace;
-    boldItalic?: Bytes | VariableFace;
+    regular?: Bytes | VariableFace | PreparedFont;
+    bold?: Bytes | VariableFace | PreparedFont;
+    italic?: Bytes | VariableFace | PreparedFont;
+    boldItalic?: Bytes | VariableFace | PreparedFont;
 }
 
 /**
@@ -305,9 +305,12 @@ export interface VariableFace {
 
 export interface Options {
     /** The images, by the ids the document gives them. */
-    images?: Record<string, Bytes>;
-    /** The user's fonts by id: the bytes of one face (regular), a variable font at its axes' values, or its faces. */
-    fonts?: Record<string, Bytes | VariableFace | FontFaces>;
+    images?: Record<string, Bytes | PreparedImage>;
+    /**
+     * The user's fonts by id: the bytes of one face (regular), a prepared font, a variable font at its axes' values, or
+     * its faces.
+     */
+    fonts?: Record<string, Bytes | VariableFace | PreparedFont | FontFaces>;
     /** The files the document attaches, by the ids its attachments give them. */
     files?: Record<string, Bytes>;
     /** The PDF signed as it is made: PDFjet Pro's module. */
@@ -406,6 +409,30 @@ export function sign(pdf: Bytes, options: SignOptions): Promise<Uint8Array<Array
  */
 export function setVariableFontCacheSize(bytes: number): void;
 
+/** A font prepared by prepareFont, given in place of its bytes. */
+export class PreparedFont {
+    private constructor();
+}
+
+/** An image prepared by prepareImage, given in place of its bytes. */
+export class PreparedImage {
+    private constructor();
+}
+
+/**
+ * A font's bytes made ready for many pdf() calls, as a server or a batch makes them: copied into the engine and parsed
+ * once, not for each document; each document still embeds only the characters it draws. The bytes are copied: a
+ * change to them after does not change the font. Let go when the object is no longer used.
+ */
+export function prepareFont(bytes: Bytes): PreparedFont;
+
+/**
+ * An image's bytes made ready for many pdf() calls, such as a logo on every invoice: a PNG, JPEG or BMP read, decoded
+ * and compressed once, at the first pdf() that draws it, not for each document (an SVG is still read by each). The
+ * bytes are copied: a change to them after does not change the image. Let go when the object is no longer used.
+ */
+export function prepareImage(bytes: Bytes): PreparedImage;
+
 /**
  * Loads the WebAssembly module before the first pdf(), or from elsewhere:
  * a URL, a Response, its bytes, or a WebAssembly.Module. Without it, the
@@ -475,7 +502,7 @@ export interface ColumnContent {
     paragraph(text: BuilderText, options?: ParagraphOptions): this;
     list(items: BuilderListItem[], options?: ListOptions): this;
     table(header: Cell[], options?: Omit<TableOptions, "large">): TableBuilder;
-    image(bytes: Bytes, options: ImageOptions): this;
+    image(bytes: Bytes | PreparedImage, options: ImageOptions): this;
     barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
     /** A bar chart: bar() adds its bars, from the top. */
     barChart(title: string, options?: BarChartOptions): BarChartBuilder;
@@ -491,7 +518,7 @@ export interface ColumnsBuilder {
 /** What a page's header or footer holds: "{page}" and "{pages}" are filled in. */
 export interface HeaderContent {
     paragraph(text: BuilderText, options?: ParagraphOptions): this;
-    image(bytes: Bytes, options: ImageOptions): this;
+    image(bytes: Bytes | PreparedImage, options: ImageOptions): this;
     barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
     columns(widths?: number[]): ColumnsBuilder;
     add(element: HeaderElement): this;
@@ -506,7 +533,7 @@ export class DocumentBuilder {
     paragraph(text: BuilderText, options?: ParagraphOptions): this;
     list(items: BuilderListItem[], options?: ListOptions): this;
     table(header: Cell[], options?: TableOptions): TableBuilder;
-    image(bytes: Bytes, options: ImageOptions): this;
+    image(bytes: Bytes | PreparedImage, options: ImageOptions): this;
     barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
     /** A bar chart: bar() adds its bars, from the top. */
     barChart(title: string, options?: BarChartOptions): BarChartBuilder;
@@ -517,7 +544,7 @@ export class DocumentBuilder {
     /** Any element as an object: the two styles mix. */
     add(element: Element): this;
     /** A font of one's own, used by its id in font. */
-    font(id: string, bytes: Bytes | VariableFace | FontFaces): this;
+    font(id: string, bytes: Bytes | VariableFace | PreparedFont | FontFaces): this;
     /** A file the document carries, such as an e-invoice's XML. */
     attach(bytes: Bytes, name: string, options?: AttachOptions): this;
     /** The document and the options of pdf(document, options), the options given included. */

@@ -32,6 +32,25 @@ pub struct ImageData {
     pub palette: Option<Vec<u8>>,
 }
 
+thread_local! {
+    /// The images of the document being drawn that were read before it, by
+    /// their ids (prepareImage of @pdfjet/core): drawn from what was read,
+    /// not read again
+    static PREPARED: std::cell::RefCell<std::collections::HashMap<String, std::sync::Arc<ImageData>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The images read before the next document, by id, for it alone: given
+/// before it is drawn, and taken back (an empty map) after
+pub fn set_prepared_images(images: std::collections::HashMap<String, std::sync::Arc<ImageData>>) {
+    PREPARED.with(|p| *p.borrow_mut() = images);
+}
+
+/// The image of the id read before the document, if it was
+pub fn prepared_image(id: &str) -> Option<std::sync::Arc<ImageData>> {
+    PREPARED.with(|p| p.borrow().get(id).cloned())
+}
+
 pub fn read_image(data: &[u8]) -> Result<ImageData, String> {
     read_image_with(data, false)
 }

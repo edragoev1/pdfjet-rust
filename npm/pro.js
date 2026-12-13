@@ -7,6 +7,7 @@ import { BaseBuilder } from "./builder.js";
 
 export { PdfjetError };
 export { bold, color, italic, link, run } from "./builder.js";
+export { prepareFont, prepareImage, PreparedFont, PreparedImage } from "./core.js";
 
 let loading = null;
 

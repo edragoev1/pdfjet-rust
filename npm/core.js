@@ -95,11 +95,92 @@ function give(fn, id, bytes) {
     }
 }
 
+// A font or an image prepared once for many documents: its own copy of the
+// bytes, given to each module instance that draws it once, at its first
+// pdf(), and kept there under a number (kept_font, kept_image) until this
+// object is collected. A module made again after a fault, or Pro's given
+// after the core's, is given it again at its first use.
+const releaseKept = new FinalizationRegistry(({ module, n }) => {
+    try {
+        module.deref()?.kept_free(n);
+    } catch {
+        // An instance that stopped: its memory goes with it
+    }
+});
+
+class Prepared {
+    #bytes;
+    #numbers = new WeakMap();
+    constructor(bytes, what) {
+        this.#bytes = bytesOf(bytes, what).slice();
+    }
+    get bytes() {
+        return this.#bytes;
+    }
+    // Its number in the module now loaded, given to it first if need be
+    numberIn(module, keep) {
+        let n = this.#numbers.get(module);
+        if (n === undefined) {
+            n = keep(put(this.#bytes), this.#bytes.length);
+            this.#numbers.set(module, n);
+            releaseKept.register(this, { module: new WeakRef(module), n });
+        }
+        return n;
+    }
+}
+
+/** A font read once for many documents: pdf(document, { fonts: { text: prepared } }) */
+export class PreparedFont extends Prepared {
+    constructor(bytes) {
+        super(bytes, "prepareFont");
+    }
+}
+
+/** An image read once for many documents: a PNG, JPEG or BMP decoded and compressed once */
+export class PreparedImage extends Prepared {
+    constructor(bytes) {
+        super(bytes, "prepareImage");
+    }
+}
+
+/** A font's bytes made ready for many pdf() calls: copied and parsed once, not for each document */
+export function prepareFont(bytes) {
+    return new PreparedFont(bytes);
+}
+
+/** An image's bytes made ready for many pdf() calls: a PNG, JPEG or BMP read once, not for each document */
+export function prepareImage(bytes) {
+    return new PreparedImage(bytes);
+}
+
+// Whether the module keeps prepared fonts and images (an older one does not:
+// they are then copied in for each document, as bytes are)
+const keeps = () => typeof exports.kept_font === "function";
+
 const FACES = { regular: "", bold: "/bold", italic: "/italic", boldItalic: "/boldItalic" };
 
 const isBytes = (value) => value instanceof Uint8Array || value instanceof ArrayBuffer || ArrayBuffer.isView(value);
 
+function useFont(key, prepared) {
+    if (!keeps()) {
+        call2(exports.doc_add_font, utf8.encode(key), prepared.bytes);
+        return;
+    }
+    const n = prepared.numberIn(exports, exports.kept_font);
+    const k = utf8.encode(key);
+    const pk = put(k);
+    try {
+        if (exports.doc_use_font(pk, k.length, n) !== 0) throw new Error("PDFjet: a prepared font was let go");
+    } finally {
+        exports.dealloc(pk, k.length);
+    }
+}
+
 function addFont(id, value) {
+    if (value instanceof PreparedFont) {
+        useFont(id, value);
+        return;
+    }
     if (isBytes(value) || value?.variable !== undefined) {
         call2(exports.doc_add_font, utf8.encode(id), faceBytes(value, `fonts.${id}`));
         return;
@@ -107,6 +188,10 @@ function addFont(id, value) {
     if (value === null || typeof value !== "object") throw new TypeError(`fonts.${id}: bytes, { variable, axes }, or { regular, bold, italic, boldItalic }`);
     for (const [face, bytes] of Object.entries(value)) {
         if (!(face in FACES)) throw new TypeError(`fonts.${id}.${face}: a face is regular, bold, italic or boldItalic`);
+        if (bytes instanceof PreparedFont) {
+            useFont(id + FACES[face], bytes);
+            continue;
+        }
         call2(exports.doc_add_font, utf8.encode(id + FACES[face]), faceBytes(bytes, `fonts.${id}.${face}`));
     }
 }
@@ -219,13 +304,35 @@ export function write(document, options) {
     }
 }
 
+function useImage(id, prepared) {
+    if (!keeps()) {
+        give(exports.doc_add_image, utf8.encode(id), prepared.bytes);
+        return;
+    }
+    const n = prepared.numberIn(exports, exports.kept_image);
+    const k = utf8.encode(id);
+    const pk = put(k);
+    let code;
+    try {
+        code = exports.doc_use_image(pk, k.length, n);
+    } finally {
+        exports.dealloc(pk, k.length);
+    }
+    if (code === 1) throw new Error("PDFjet: a prepared image was let go");
+    if (code === 2) throw new PdfjetError(new TextDecoder().decode(takeResult()));
+}
+
 function writeDocument(document, options = {}) {
     if (exports === null) throw new Error("PDFjet: the WebAssembly module is not loaded yet: await init() first");
     const { images = {}, fonts = {}, files = {} } = options;
     const json = utf8.encode(typeof document === "string" ? document : JSON.stringify(document));
     try {
         for (const [id, bytes] of Object.entries(images)) {
-            give(exports.doc_add_image, utf8.encode(id), bytesOf(bytes, `images.${id}`));
+            if (bytes instanceof PreparedImage) {
+                useImage(id, bytes);
+            } else {
+                give(exports.doc_add_image, utf8.encode(id), bytesOf(bytes, `images.${id}`));
+            }
         }
         for (const [id, value] of Object.entries(fonts)) addFont(id, value);
         for (const [id, bytes] of Object.entries(files)) {

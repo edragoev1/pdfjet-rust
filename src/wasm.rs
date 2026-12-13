@@ -21,6 +21,11 @@ thread_local! {
     static DOC_IMAGES: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
     static DOC_FONTS: RefCell<HashMap<String, Arc<[u8]>>> = RefCell::new(HashMap::new());
     static DOC_FILES: RefCell<HashMap<String, Vec<u8>>> = RefCell::new(HashMap::new());
+    // What JavaScript prepared once for many documents (prepareFont,
+    // prepareImage), by the number this module gave it, until let go
+    static KEPT: RefCell<HashMap<u32, Kept>> = RefCell::new(HashMap::new());
+    static NEXT_KEPT: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+    static DOC_PREPARED: RefCell<HashMap<String, Arc<crate::image::ImageData>>> = RefCell::new(HashMap::new());
 }
 
 #[cfg(feature = "bundled-fonts")]
@@ -164,6 +169,119 @@ unsafe fn taken(p: *mut u8, n: usize) -> Vec<u8> {
     unsafe { Vec::from_raw_parts(p, n, n.max(1)) }
 }
 
+/// A font's bytes, kept so that its parsing is kept too (font.rs's cache
+/// holds a font while its bytes are held); an image's bytes, and what was
+/// read of a PNG, a JPEG or a BMP, or why it could not be read
+enum Kept {
+    Font(Arc<[u8]>),
+    Image { bytes: Vec<u8>, read: Option<Result<Arc<crate::image::ImageData>, String>> },
+}
+
+fn keep(kept: Kept) -> u32 {
+    let n = NEXT_KEPT.with(|c| {
+        let n = c.get();
+        c.set(n.wrapping_add(1).max(1));
+        n
+    });
+    KEPT.with(|k| k.borrow_mut().insert(n, kept));
+    n
+}
+
+/// A font kept for many documents, its bytes in the room of alloc(len),
+/// which the module keeps: its number, for doc_use_font
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kept_font(data: *mut u8, data_len: usize) -> u32 {
+    keep(Kept::Font(Arc::from(unsafe { taken(data, data_len) })))
+}
+
+/// An image kept for many documents, its bytes in the room of alloc(len),
+/// which the module keeps; a PNG, a JPEG or a BMP read now, once (an SVG is
+/// read by each document): its number, for doc_use_image
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn kept_image(data: *mut u8, data_len: usize) -> u32 {
+    let bytes = unsafe { taken(data, data_len) };
+    let start = bytes.iter().position(|b| !b.is_ascii_whitespace()).unwrap_or(0);
+    let read = if bytes[start..].starts_with(b"<") {
+        None
+    } else {
+        let low_memory = LOW_MEMORY.with(|l| l.get());
+        Some(crate::image::read_image_with(&bytes, low_memory).and_then(|read| {
+            if read.color_space == "DeviceCMYK" {
+                Err(crate::image::CMYK_REFUSED.to_string())
+            } else {
+                Ok(Arc::new(read))
+            }
+        }))
+    };
+    keep(Kept::Image { bytes, read })
+}
+
+/// What was kept under the number let go
+#[unsafe(no_mangle)]
+pub extern "C" fn kept_free(n: u32) {
+    KEPT.with(|k| k.borrow_mut().remove(&n));
+    release_unused_fonts();
+}
+
+/// A kept font as a face of the user's font for the next document, by its
+/// key (as doc_add_font's): 0, or 1 if nothing is kept under the number
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doc_use_font(id: *const u8, id_len: usize, n: u32) -> i32 {
+    let id = String::from_utf8_lossy(unsafe { bytes(id, id_len) }).into_owned();
+    match KEPT.with(|k| match k.borrow().get(&n) {
+        Some(Kept::Font(b)) => Some(b.clone()),
+        _ => None,
+    }) {
+        Some(b) => {
+            DOC_FONTS.with(|m| m.borrow_mut().insert(id, b));
+            0
+        }
+        None => 1,
+    }
+}
+
+/// A kept image as an image of the next document, by its id: 0, 1 if
+/// nothing is kept under the number, or 2 if it could not be read, the
+/// words of why in the result
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn doc_use_image(id: *const u8, id_len: usize, n: u32) -> i32 {
+    let id = String::from_utf8_lossy(unsafe { bytes(id, id_len) }).into_owned();
+    KEPT.with(|k| match k.borrow().get(&n) {
+        Some(Kept::Image { bytes, read }) => {
+            if let Some(Err(e)) = read {
+                RESULT.with(|r| *r.borrow_mut() = vec![format!("images.{id}: {e}").into_bytes()]);
+                return 2;
+            }
+            if let Some(Ok(read)) = read {
+                DOC_PREPARED.with(|m| m.borrow_mut().insert(id.clone(), read.clone()));
+            }
+            DOC_IMAGES.with(|m| m.borrow_mut().insert(id, bytes.clone()));
+            0
+        }
+        _ => 1,
+    })
+}
+
 /// An image of the next document of PDFjet's JSON, by its id; its bytes in
 /// the room of alloc(data_len), which the module keeps (ABI 2)
 ///
@@ -252,6 +370,7 @@ pub extern "C" fn doc_clear() {
     DOC_IMAGES.with(|m| m.borrow_mut().clear());
     DOC_FONTS.with(|m| m.borrow_mut().clear());
     DOC_FILES.with(|m| m.borrow_mut().clear());
+    DOC_PREPARED.with(|m| m.borrow_mut().clear());
 }
 
 /// The PDF of a document of PDFjet's JSON, with the images and fonts given
@@ -277,6 +396,7 @@ pub unsafe extern "C" fn write_document(
     let images = DOC_IMAGES.with(|m| std::mem::take(&mut *m.borrow_mut()));
     let user_fonts = DOC_FONTS.with(|m| std::mem::take(&mut *m.borrow_mut()));
     let files = DOC_FILES.with(|m| std::mem::take(&mut *m.borrow_mut()));
+    crate::image::set_prepared_images(DOC_PREPARED.with(|m| std::mem::take(&mut *m.borrow_mut())));
     let result = FONTS.with(|fonts| {
         let fonts = fonts.borrow();
         let loader = |name: &str| -> Result<Arc<[u8]>, String> {
@@ -295,6 +415,7 @@ pub unsafe extern "C" fn write_document(
         Err(e) => (1, vec![e.into_bytes()]),
     };
     RESULT.with(|r| *r.borrow_mut() = pieces);
+    crate::image::set_prepared_images(HashMap::new());
     // The document's own fonts let go first, then what only the caches hold
     drop(user_fonts);
     release_unused_fonts();

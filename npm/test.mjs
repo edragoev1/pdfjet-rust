@@ -12,7 +12,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import {
-    bold, DocumentBuilder, italic as italicRun, link, pdf, PdfjetError, setVariableFontCacheSize,
+    bold, DocumentBuilder, italic as italicRun, link, pdf, PdfjetError, prepareFont, prepareImage,
+    setVariableFontCacheSize,
 } from "./index.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -490,6 +491,53 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         "51 bars, and a bar chart has 50 at most");
     await refused("bar-chart-no-room", doc({ width: 20 }), {}, "has no room for its bars");
     await refused("bar-chart-no-bars", doc({ bars: [] }), {}, "bars: the bars, a list of");
+}
+
+// 2f. Prepared fonts and images: the same PDF as their bytes give, at the
+// first pdf() and at the next; their bytes copied, so a change after does not
+// show; an image that cannot be read refused when a document draws it
+{
+    const { default: zlib } = await import("node:zlib");
+    const chunk = (type, data) => {
+        const t = Buffer.concat([Buffer.from(type, "latin1"), data]);
+        const n = Buffer.alloc(4);
+        n.writeUInt32BE(data.length);
+        const c = Buffer.alloc(4);
+        c.writeUInt32BE(zlib.crc32(t));
+        return Buffer.concat([n, t, c]);
+    };
+    // A PNG of 8 by 8 pixels, RGB with alpha, made here
+    const ihdr = Buffer.from([0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0]);
+    const rows = Buffer.alloc(8 * 33);
+    for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) rows.set([x * 30, y * 30, 200, 128 + x * 10], y * 33 + 1 + x * 4);
+    }
+    const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr),
+        chunk("IDAT", zlib.deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+    const serif = fs.readFileSync(path.join(here, "fonts/IBMPlexSerif-Regular.otf"));
+    const d = {
+        title: "Prepared", language: "en-US", styles: { body: { font: "serif" } },
+        content: [{ paragraph: "A logo, in the serif of the document." }, { image: "logo", alt: "A square" }],
+    };
+    const plain = same(await pdf(d, { images: { logo: png }, fonts: { serif } }));
+    const pngCopy = Buffer.from(png);
+    const logo = prepareImage(pngCopy);
+    const font = prepareFont(serif);
+    const first = same(await pdf(d, { images: { logo }, fonts: { serif: font } }));
+    pngCopy.fill(0);
+    const next = same(await pdf(d, { images: { logo }, fonts: { serif: { regular: font } } }));
+    first === plain && next === plain
+        ? pass("prepared: the same PDF as the bytes give, the first time and the next")
+        : fail("prepared", "not the same PDF as the bytes give");
+    let refused = "";
+    try {
+        await pdf(d, { images: { logo: prepareImage(Buffer.from("not an image")) }, fonts: { serif: font } });
+    } catch (e) {
+        refused = e.message;
+    }
+    refused.startsWith("images.logo:")
+        ? pass(`prepared: an image that cannot be read refused (${refused})`)
+        : fail("prepared refused", refused || "made a PDF");
 }
 
 // The examples written with the builder (../json-examples/*.ts, the website's):
