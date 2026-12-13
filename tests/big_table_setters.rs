@@ -133,6 +133,9 @@ fn the_border_width_is_the_width_of_the_lines() {
     })
     .unwrap();
     assert!(content.contains("1.5 w\n"), "{content}");
+    // The lines end half the width of the pen past the corners: the left
+    // side's horizontal lines start at 50 - 0.75
+    assert!(content.contains("49.25 "), "{content}");
     assert!(!table(|_| {}).unwrap().contains("1.5 w\n"));
 }
 
@@ -148,10 +151,13 @@ fn a_column_the_table_does_not_have_and_a_negative_width_are_refused() {
     })
     .unwrap_err();
     assert!(err.contains("border width"), "{err}");
-    assert!(
-        table(|t| {
-            t.set_border_width(f64::NAN);
-        })
-        .is_err()
-    );
+    for width in [f64::NAN, f64::INFINITY, 1e39] {
+        assert!(
+            table(|t| {
+                t.set_border_width(width);
+            })
+            .is_err(),
+            "{width}"
+        );
+    }
 }

@@ -449,11 +449,11 @@ impl<'a> BigTable<'a> {
     }
 
     /// SetBorderWidth: the width of the table's lines, 0.5 points unless
-    /// set; 0 is the thinnest line of the device. A negative width, or one
-    /// that is not a number, is refused by `complete`.
+    /// set; 0 is the thinnest line of the device. A negative width, an
+    /// infinite one, or one that is not a number, is refused by `complete`.
     pub fn set_border_width(&mut self, width: f64) -> &mut Self {
-        if width.is_nan() || width < 0.0 {
-            self.misuse.get_or_insert(format!("The border width {width} is not 0 or more."));
+        if width.is_nan() || width < 0.0 || !f(width).is_finite() {
+            self.misuse.get_or_insert(format!("The border width {width} is not a number of 0 or more."));
         } else {
             self.border_width = f(width);
         }

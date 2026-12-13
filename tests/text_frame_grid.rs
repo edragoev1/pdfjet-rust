@@ -335,8 +335,9 @@ fn a_slightly_larger_paragraph_takes_no_more_lines() {
 fn a_much_larger_paragraph_takes_whole_lines() {
     let (rows, step) = three_rows(30.0, None);
     assert_eq!(rows.len(), 3, "{rows:?}");
-    let lines = (rows[1] - rows[0]) / step;
-    assert!(lines > 2.5 && (lines - lines.round()).abs() < 0.001, "{lines} lines");
+    // Four lines above, as in Go's test: whole lines for what the empty line
+    // does not take
+    assert!((rows[1] - rows[0] - 4.0 * step).abs() < 0.01, "{rows:?}, a line {step}");
     assert!((rows[2] - rows[1] - 2.0 * step).abs() < 0.01, "{rows:?}, a line {step}");
 }
 
