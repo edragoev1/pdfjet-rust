@@ -58,6 +58,11 @@ pub fn dash_pattern(pattern: &str) -> Result<String, String> {
 impl Path {
     /// Why the points are not a path that can be drawn, or none
     pub fn problem(&self) -> Option<&'static str> {
+        // Fewer than two points draw nothing (PageRef::draw_path); path_error
+        // reads from the second (13 December 2026: an empty path panicked)
+        if self.points.len() < 2 {
+            return None;
+        }
         let problem = path_error(&self.points);
         (!problem.is_empty()).then_some(problem)
     }

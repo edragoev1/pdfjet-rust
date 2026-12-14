@@ -951,6 +951,58 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         const c = new draw.Cell(new Font(qp, "Plex Sans"), "a");
         new draw.Table().setTableData([[c]]).setNumberOfFooterRows(2).drawOn(new Page(qp));
     }, "footerRows: a number of rows after the header");
+    // The review of 13 December 2026: each of these trapped the module, drew
+    // a wrong PDF, or drew in another PDF's font; the module goes on after
+    {
+        const r = await PDF.create({ title: "Reviewed" });
+        const font = new Font(r, "Plex Sans", { size: 10 });
+        const page = new Page(r);
+        refusedDraw("a table with an empty row", () => {
+            new draw.Table().setTableData([[new draw.Cell(font, "A")], []]).drawOn(page);
+        }, "each row as many cells as the header");
+        refusedDraw("a BigTable of more widths than columns", () => {
+            new draw.BigTable(r, font, font).setTableData(["A", "B"], [["1", "2"]]).setColumnWidths(100, 100, 100)
+                .setFirstPage(page, 50).complete();
+        }, "2 columns and 3 widths");
+        refusedDraw("a BigTable's alignment of a column past any", () => {
+            new draw.BigTable(r, font, font).setTableData(["A"], [["1"]]).setTextAlignment(4294967295, "right")
+                .setFirstPage(page, 50).complete();
+        }, "no column 4294967295");
+        refusedDraw("a line of a color that is not one", () => {
+            new Line(0, 0, 100, 0).setColor("#12345").drawOn(page);
+        }, "color");
+        refusedDraw("NaN", () => new TextLine(font, "x").setLocation(10, undefined + 10).drawOn(page), "y: a number");
+        refusedDraw("Infinity", () => new Rect(0, 0, 1 / 0, 20).drawOn(page), "width: a number, not Infinity");
+        const end = new draw.Path().drawOn(page);
+        JSON.stringify(end) === "[0,0]" ? pass("draw: an empty path draws nothing") : fail("empty path", `${end}`);
+        const other = await PDF.create({ title: "Other" });
+        const theirs = new Font(other, "Plex Sans");
+        refusedDraw("a font of another PDF", () => new TextLine(theirs, "x").drawOn(page), "of another PDF");
+        refusedDraw("an image of another PDF", () => {
+            const png = fs.readFileSync(path.join(here, "../tests/testdata/images/plain-oddg5x7.png"));
+            new Image(other, png).setAltDescription("x").drawOn(page);
+        }, "of another PDF");
+        refusedDraw("a BigTable's first page of another PDF", () => {
+            new draw.BigTable(r, font, font).setFirstPage(new Page(other), 50);
+        }, "of another PDF");
+        other.close();
+        // A font set after the line is made is drawn at its own size
+        const big = new Font(r, "Plex Sans", { size: 20 });
+        const line = new TextLine(font, "Total").setFont(big);
+        line.getWidth() === big.stringWidth("Total")
+            ? pass("draw: a TextLine's new font at its own size")
+            : fail("setFont's size", `${line.getWidth()}`);
+        // Two Fonts of one face: the kerning of one is not the other's
+        const kerned = new Font(r, "Plex Sans", { size: 40, kerning: true });
+        const plain = new Font(r, "Plex Sans", { size: 40 });
+        kerned.stringWidth("AVATAR") < plain.stringWidth("AVATAR")
+            ? pass("draw: two Fonts of one face, kerned and not")
+            : fail("fonts of one face", "one kerning");
+        new TextLine(font, "The module goes on.").setLocation(50, 50).drawOn(page);
+        const done = path.join(work, "reviewed.pdf");
+        fs.writeFileSync(done, r.complete());
+        verapdf("draw: a PDF after every refusal", done);
+    }
     refusedDraw("a cap style that is not one", () => {
         line().setLineCapStyle("flat").drawOn(new Page(qp));
     }, "lineCapStyle: butt, round or square");
@@ -971,15 +1023,35 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     } catch (e) {
         e instanceof TypeError ? pass("draw refuses a barcode type that is not one") : fail("barcode type", e.message);
     }
-    refusedDraw("a BigTable's header and rows in one font at two sizes", () => {
-        const q2font = new Font(untitledBig, "Plex Sans", { size: 9 });
+    {
+        // Two Fonts of one face at two sizes are two fonts, as Java's: a
+        // BigTable takes them (refused before 13 December 2026, as one font)
+        const header = new Font(untitledBig, "Plex Sans", { size: 9 });
         const smaller = new Font(untitledBig, "Plex Sans", { size: 8 });
-        new draw.BigTable(untitledBig, q2font, smaller).setTableData(["a"], [["1"]]).complete();
-    }, "give them the same size, or two fonts");
+        new draw.BigTable(untitledBig, header, smaller).setTableData(["a"], [["1"]]).complete();
+        pass("draw: a BigTable's header and rows in two Fonts of one face, at two sizes");
+    }
 
     const untitled = await PDF.create({ title: " " });
     new Page(untitled);
     refusedDraw("a PDF with no title", () => untitled.complete(), "title");
+
+    // A load of another module under way, not awaited: PDF.create waits for
+    // it, as pdf() does, and the PDF is the new module's (13 December 2026:
+    // it was the old one's, gone at its next call). The core's own bytes
+    // stand for another module
+    {
+        const loading = draw.init(fs.readFileSync(path.join(here, "pdfjet.wasm")));
+        const late = await PDF.create({ title: "After a load" });
+        await loading;
+        try {
+            new TextLine(new Font(late, "Plex Sans"), "x").setLocation(9, 9).drawOn(new Page(late));
+            late.complete();
+            pass("draw: PDF.create waits for a module being loaded");
+        } catch (e) {
+            fail("draw: PDF.create during a load", e.message);
+        }
+    }
 }
 
 fs.rmSync(work, { recursive: true });

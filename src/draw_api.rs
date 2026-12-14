@@ -36,7 +36,6 @@ pub struct Session {
     pdf: Pdf,
     faces: FaceLoader,
     built_in: HashMap<String, FontId>,
-    by_bytes: HashMap<usize, FontId>,
     images: Vec<Image>,
     svgs: Vec<SvgImage>,
 }
@@ -141,26 +140,22 @@ impl Session {
         pdf.set_title(text(options, "title")?);
         let language = text(options, "language")?;
         pdf.set_language(if language.is_empty() { "en-US" } else { language });
-        Ok(Session {
-            pdf,
-            faces,
-            built_in: HashMap::new(),
-            by_bytes: HashMap::new(),
-            images: Vec::new(),
-            svgs: Vec::new(),
-        })
+        Ok(Session { pdf, faces, built_in: HashMap::new(), images: Vec::new(), svgs: Vec::new() })
     }
 
-    /// A font of the bytes given, an .otf or a .ttf: its number. The same
-    /// bytes twice are one font
+    /// A font of the bytes given, an .otf or a .ttf: its number. Each is a
+    /// font of its own, its size and kerning its own, as each of Java's
+    /// Fonts is (13 December 2026: two Fonts of one face were one font,
+    /// the kerning of one the other's, and the bytes' address its key)
     pub fn add_font(&mut self, bytes: Arc<[u8]>) -> Result<FontId, String> {
-        let key = bytes.as_ptr() as usize;
-        if let Some(&id) = self.by_bytes.get(&key) {
-            return Ok(id);
-        }
-        let id = self.pdf.add_font(bytes)?;
-        self.by_bytes.insert(key, id);
-        Ok(id)
+        self.pdf.add_font(bytes)
+    }
+
+    /// builtin_font for a Font of JavaScript: one of its own
+    fn builtin_font_of_its_own(&mut self, op: &Value) -> Result<FontId, String> {
+        let name = self.builtin_name(op)?;
+        let bytes = (self.faces)(&name).ok_or_else(|| format!("the font {name} is not in this module"))?;
+        self.add_font(bytes)
     }
 
     /// An image of the bytes given, a PNG, a JPEG or a BMP: its number,
@@ -187,6 +182,18 @@ impl Session {
     /// A built-in font: "family" ("Plex Sans", "Cascadia Mono"), "weight"
     /// (100 to 900), "width" (50 to 200 percent, Plex Sans) and "italic"
     fn builtin_font(&mut self, op: &Value) -> Result<FontId, String> {
+        let name = self.builtin_name(op)?;
+        if let Some(&id) = self.built_in.get(&name) {
+            return Ok(id);
+        }
+        let bytes = (self.faces)(&name).ok_or_else(|| format!("the font {name} is not in this module"))?;
+        let id = self.add_font(bytes)?;
+        self.built_in.insert(name, id);
+        Ok(id)
+    }
+
+    /// The name of the built-in face of a family, weight, width and slant
+    fn builtin_name(&self, op: &Value) -> Result<String, String> {
         let family = text(op, "family")?;
         let weight = num(op, "weight", 400.0)?;
         let width = num(op, "width", NORMAL_WIDTH)?;
@@ -207,13 +214,7 @@ impl Session {
                 ));
             }
         };
-        if let Some(&id) = self.built_in.get(&name) {
-            return Ok(id);
-        }
-        let bytes = (self.faces)(&name).ok_or_else(|| format!("the font {family} is not in this module"))?;
-        let id = self.add_font(bytes)?;
-        self.built_in.insert(name, id);
-        Ok(id)
+        Ok(name)
     }
 
     fn font_of(&self, op: &Value) -> Result<FontId, String> {
@@ -235,7 +236,7 @@ impl Session {
     /// One call: "op" says which, the rest its values; the answer, JSON
     pub fn call(&mut self, op: &Value) -> Result<Value, String> {
         match text(op, "op")? {
-            "font" => Ok(json!({"font": self.builtin_font(op)?})),
+            "font" => Ok(json!({"font": self.builtin_font_of_its_own(op)?})),
             "kerning" => {
                 let font = self.font_of(op)?;
                 self.pdf.fonts[font].set_kern_pairs(flag(op, "on")?);
@@ -279,11 +280,14 @@ impl Session {
                 let page = self.page_of(op)?;
                 let (x1, y1) = (num(op, "x1", 0.0)?, num(op, "y1", 0.0)?);
                 let (x2, y2) = (num(op, "x2", 0.0)?, num(op, "y2", 0.0)?);
+                // Read before the page is written to: a refusal leaves it
+                // as it was (13 December 2026: an open artifact and q)
+                let (pen, width) = (color(op, "color", 0)?, num(op, "width", 0.5)?);
                 let mut p = self.pdf.page(page);
                 p.add_artifact_bmc();
                 p.save_graphics_state();
-                p.set_pen_color(color(op, "color", 0)?);
-                p.set_pen_width(num(op, "width", 0.5)?);
+                p.set_pen_color(pen);
+                p.set_pen_width(width);
                 p.move_to(f(x1), f(y1));
                 p.line_to(f(x2), f(y2));
                 p.stroke_path();
@@ -501,6 +505,11 @@ impl Session {
             let mut cells = Vec::new();
             for c in row.as_array().ok_or_else(bad_rows)? {
                 cells.push(self.cell(c)?);
+            }
+            // Every row as many cells as the header (13 December 2026: an
+            // empty row panicked)
+            if rows.first().is_some_and(|h: &Vec<Cell>| h.len() != cells.len()) || cells.is_empty() {
+                return Err("rows: each row as many cells as the header, one at least".into());
             }
             rows.push(cells);
         }

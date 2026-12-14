@@ -367,12 +367,23 @@ function fontOf(font, what) {
     return font;
 }
 
+/**
+ * The fonts, images and pages of the PDF of the page (or the PDF) given, none of another: an object's number is
+ * its PDF's, and in another it is another's (13 December 2026: a font of one PDF drew in another's font)
+ */
+function own(target, what, ...things) {
+    const pdf = target instanceof Page ? target.pdf : target;
+    for (const thing of things) {
+        if (thing != null && thing.pdf !== pdf) throw new TypeError(`${what}: a font, image or page of another PDF`);
+    }
+}
+
 /** A line of text, its baseline at (x, y) */
 export class TextLine {
     #o;
     constructor(font, text = "", options) {
         fontOf(font, "TextLine");
-        this.#o = { font, size: font.getSize(), text, x: 0, y: 0 };
+        this.#o = { font, text, x: 0, y: 0 };
         apply(this, options);
     }
     setText(text) {
@@ -436,12 +447,14 @@ export class TextLine {
         return this;
     }
     getWidth() {
-        return this.#o.font.stringWidth(this.#o.text, this.#o.size);
+        return this.#o.font.stringWidth(this.#o.text, this.#o.size ?? this.#o.font.getSize());
     }
     /** Drawn: the end of the line, [x + its width, y] */
     drawOn(page) {
         const { font, ...op } = this.#o;
-        return page.draw({ op: "textLine", ...op, font: font.id });
+        own(page, "TextLine", font);
+        // The font's size, as it is when drawn, unless setFontSize set one
+        return page.draw({ op: "textLine", ...op, size: op.size ?? font.getSize(), font: font.id });
     }
 }
 
@@ -450,7 +463,7 @@ export class TextBlock {
     #o;
     constructor(font, text = "", options) {
         fontOf(font, "TextBlock");
-        this.#o = { font, size: font.getSize(), text, x: 0, y: 0, width: 500 };
+        this.#o = { font, text, x: 0, y: 0, width: 500 };
         apply(this, options);
     }
     setText(text) {
@@ -536,12 +549,14 @@ export class TextBlock {
     /** The height it is drawn, its lines and its padding */
     getHeight() {
         const { font, ...op } = this.#o;
-        return call(font.pdf, { op: "textBlock", ...op, font: font.id, measure: true }).height;
+        return call(font.pdf, { op: "textBlock", ...op, size: op.size ?? font.getSize(), font: font.id, measure: true })
+            .height;
     }
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page) {
         const { font, ...op } = this.#o;
-        return page.draw({ op: "textBlock", ...op, font: font.id });
+        own(page, "TextBlock", font);
+        return page.draw({ op: "textBlock", ...op, size: op.size ?? font.getSize(), font: font.id });
     }
 }
 
@@ -615,12 +630,14 @@ export class Line {
 
 /** An image of the PDF, a PNG, a JPEG or a BMP, read once however often it is drawn */
 export class Image {
+    #pdf;
     #id;
     #width;
     #height;
     #o = { x: 0, y: 0 };
     constructor(pdf, bytes) {
         const read = drawImage(handleOf(pdf), bytes);
+        this.#pdf = pdf;
         this.#id = read.image;
         this.#width = read.width;
         this.#height = read.height;
@@ -654,7 +671,12 @@ export class Image {
     }
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page) {
+        own(page, "Image", this);
         return page.draw({ op: "image", ...this.#o, image: this.#id, width: this.#width, height: this.#height });
+    }
+    /** @internal */
+    get pdf() {
+        return this.#pdf;
     }
 }
 
@@ -811,6 +833,7 @@ export class Barcode {
     }
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page) {
+        own(page, "Barcode", this.#font);
         return page.draw({ op: "barcode", ...this.#o, font: this.#font?.id });
     }
 }
@@ -856,12 +879,15 @@ export class QRCode {
  * as wanted. Its text, if it has any, in Plex Sans and its bold unless setFont and setBoldFont set others
  */
 export class SVGImage {
+    #pdf;
+    #fonts = [];
     #id;
     #width;
     #height;
     #o = { x: 0, y: 0, scale: 1 };
     constructor(pdf, svg) {
         const read = drawSvg(handleOf(pdf), svg);
+        this.#pdf = pdf;
         this.#id = read.svg;
         this.#width = read.width;
         this.#height = read.height;
@@ -896,16 +922,23 @@ export class SVGImage {
     /** The font of its text */
     setFont(font) {
         this.#o.font = fontOf(font, "setFont").id;
+        this.#fonts[0] = font;
         return this;
     }
     /** The font of its text of a weight of 600 or more */
     setBoldFont(font) {
         this.#o.boldFont = fontOf(font, "setBoldFont").id;
+        this.#fonts[1] = font;
         return this;
     }
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page) {
+        own(page, "SVGImage", this, ...this.#fonts);
         return page.draw({ op: "svg", ...this.#o, svg: this.#id });
+    }
+    /** @internal */
+    get pdf() {
+        return this.#pdf;
     }
 }
 
@@ -915,6 +948,7 @@ export const Border = Object.freeze({ TOP: "top", BOTTOM: "bottom", LEFT: "left"
 /** A cell of a Table, as Java's: new Cell(font, text), its text wrapped to its column, broken at its line feeds */
 export class Cell {
     #font;
+    #fallback = null;
     #o = { borders: [] };
     constructor(font, text = "") {
         this.#font = fontOf(font, "Cell");
@@ -927,6 +961,7 @@ export class Cell {
     /** The font of the characters its font does not have */
     setFallbackFont(font) {
         this.#o.fallbackFont = fontOf(font, "setFallbackFont").id;
+        this.#fallback = font;
         return this;
     }
     setText(text) {
@@ -987,6 +1022,10 @@ export class Cell {
     get data() {
         return { ...this.#o, font: this.#font.id, size: this.#o.size ?? this.#font.getSize() };
     }
+    /** Its fonts: internal */
+    get fonts() {
+        return [this.#font, this.#fallback];
+    }
 }
 
 /**
@@ -994,6 +1033,7 @@ export class Cell {
  * page it takes. The setters of its columns act in the order they are called, after setTableData, as Java's
  */
 export class Table {
+    #styleFonts = [];
     #rows = [];
     #steps = [];
     #o = { x: 0, y: 0 };
@@ -1073,6 +1113,7 @@ export class Table {
     /** Its header row in the font and the colors */
     setHeaderRowStyle(font, textColor, backgroundColor) {
         fontOf(font, "setHeaderRowStyle");
+        this.#styleFonts.push(font);
         this.#steps.push(["setHeaderRowStyle", font.id, textColor, backgroundColor, font.getSize()]);
         return this;
     }
@@ -1081,6 +1122,7 @@ export class Table {
      * takes: its right and its bottom, [x, y], on the last of getPages()
      */
     drawOn(page, pageSize = null) {
+        own(page, "Table", ...this.#styleFonts, ...this.#rows.flatMap((row) => row.flatMap((c) => c.fonts)));
         const rows = this.#rows.map((row) => row.map((c) => c.data));
         const op = { op: "table", ...this.#o, rows, steps: this.#steps };
         if (pageSize) [op.pageWidth, op.pageHeight] = pageSize;
@@ -1114,6 +1156,7 @@ export class BigTable {
     constructor(pdf, headerFont, rowsFont, pageSize = Letter.PORTRAIT) {
         fontOf(headerFont, "BigTable");
         fontOf(rowsFont, "BigTable");
+        own(pdf, "BigTable", headerFont, rowsFont);
         this.#pdf = pdf;
         this.#size = pageSize;
         this.#headerFont = headerFont;
@@ -1159,6 +1202,7 @@ export class BigTable {
     }
     /** The fonts of the characters the header's font and the rows' do not have */
     setFallbackFonts(header, rows) {
+        own(this.#pdf, "setFallbackFonts", header, rows);
         this.#o.headerFallbackFont = header == null ? null : fontOf(header, "setFallbackFonts").id;
         this.#o.rowsFallbackFont = rows == null ? null : fontOf(rows, "setFallbackFonts").id;
         return this;
@@ -1204,6 +1248,7 @@ export class BigTable {
     /** The page the table starts on, at y, such as one with a title above it; the rest are new */
     setFirstPage(page, y) {
         if (!(page instanceof Page)) throw new TypeError("setFirstPage: a Page");
+        own(this.#pdf, "setFirstPage", page);
         this.#firstPage = page;
         this.#o.firstPage = page.id;
         this.#o.firstPageY = y;
@@ -1221,6 +1266,7 @@ export class BigTable {
     setFooter(text, font = null) {
         this.#footer.text = text;
         this.#footer.font = font == null ? null : fontOf(font, "setFooter");
+        own(this.#pdf, "setFooter", this.#footer.font);
         return this;
     }
     /** The size of the footer's text, the size of its font unless set */

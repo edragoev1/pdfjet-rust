@@ -153,3 +153,60 @@ fn a_footer_counts_the_pages_of_wrapped_rows() {
     let pdf = joined(s.complete().unwrap());
     assert!(pdfjet::pdf_reader::read_pdf(&pdf).is_ok());
 }
+
+/// A session of one page and one font, and their numbers
+fn one_page() -> (Session, serde_json::Value, serde_json::Value) {
+    let mut s = Session::new(&json!({"title": "t"}), face, None, None).unwrap();
+    let font = s.call(&json!({"op": "font", "family": "Plex Sans"})).unwrap()["font"].clone();
+    let page = s.call(&json!({"op": "page"})).unwrap()["page"].clone();
+    (s, font, page)
+}
+
+#[test]
+fn what_would_panic_is_refused_and_the_pdf_goes_on() {
+    // Each of these panicked, and a panic in WebAssembly traps the module
+    // with every PDF in it (the review of 13 December 2026)
+    let (mut s, font, page) = one_page();
+    let path = s.call(&json!({"op": "path", "page": page, "points": []})).unwrap();
+    assert_eq!(path, json!({"x": 0.0, "y": 0.0}));
+    let cell = json!({"text": "a", "font": font});
+    let ragged = s.call(&json!({"op": "table", "page": page, "rows": [[cell, cell], []]}));
+    assert!(ragged.unwrap_err().contains("each row as many cells as the header"));
+    let rows = json!([["1", "2"]]);
+    let big = |extra: serde_json::Value| {
+        let mut op = json!({"op": "bigTable", "headerFont": font, "rowsFont": font, "headerSize": 9,
+            "rowsSize": 9, "header": ["A", "B"], "rows": rows});
+        op.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        op
+    };
+    let widths = s.call(&big(json!({"columnWidths": [100, 100, 100]}))).unwrap_err();
+    assert!(widths.contains("2 columns and 3 widths"), "{widths}");
+    let percents = s.call(&big(json!({"columnWidthsInPercent": [50]}))).unwrap_err();
+    assert!(percents.contains("2 columns and 1 widths"), "{percents}");
+    let far = s.call(&big(json!({"alignments": {"4294967295": "right"}}))).unwrap_err();
+    assert!(far.contains("no column 4294967295"), "{far}");
+    // A line refused for its color writes nothing: the page's marked
+    // content stays balanced, and its text tagged
+    let line = s.call(&json!({"op": "line", "page": page, "x2": 100, "color": "#12345"}));
+    assert!(line.unwrap_err().contains("color"));
+    s.call(&json!({"op": "textLine", "page": page, "font": font, "text": "Tagged", "x": 50, "y": 50})).unwrap();
+    let pdf = joined(s.complete().unwrap());
+    assert!(pdfjet::pdf_reader::read_pdf(&pdf).is_ok());
+}
+
+#[test]
+fn each_font_is_its_own() {
+    // Two Fonts of one face: the kerning of one is not the other's, and a
+    // BigTable takes them at two sizes (they were one font)
+    let (mut s, a, page) = one_page();
+    let b = s.call(&json!({"op": "font", "family": "Plex Sans"})).unwrap()["font"].clone();
+    assert_ne!(a, b);
+    s.call(&json!({"op": "kerning", "font": a, "on": true})).unwrap();
+    let width = |s: &mut Session, f: &serde_json::Value| {
+        s.call(&json!({"op": "metrics", "font": f, "size": 40, "text": "AVATAR"})).unwrap()["width"].as_f64()
+    };
+    assert!(width(&mut s, &a) < width(&mut s, &b), "kerned narrower");
+    s.call(&json!({"op": "bigTable", "headerFont": a, "rowsFont": b, "headerSize": 14, "rowsSize": 10,
+        "header": ["A"], "rows": [["1"]], "firstPage": page}))
+        .unwrap();
+}

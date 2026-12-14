@@ -216,6 +216,9 @@ const TH_ATTRIBUTES: &str = "<</O /Table /Scope /Column>>";
 /// its number (from 1) and the count of the pages
 pub type OnPage<'a> = Box<dyn FnMut(&mut PageRef, usize, usize) + 'a>;
 
+/// More columns than any table has: an alignment set for one is refused
+const MAX_ALIGNED_COLUMN: usize = 1 << 16;
+
 /// PDFjet's BigTable: a header and rows drawn a row at a time on as many
 /// pages as they take, each page added to the PDF as it is made, the header
 /// at the top of each. Each setter returns the table for the next;
@@ -424,6 +427,13 @@ impl<'a> BigTable<'a> {
     /// numbers. A column that the table does not have is refused by
     /// `complete`.
     pub fn set_text_alignment(&mut self, column: usize, alignment: Alignment) -> &mut Self {
+        // A column past any table's, refused by complete without the room
+        // for it made (13 December 2026: a column of 2^32 - 1 wrapped to an
+        // empty vector on wasm32, and panicked)
+        if column >= MAX_ALIGNED_COLUMN {
+            self.misuse.get_or_insert(format!("The table has no column {column}."));
+            return self;
+        }
         if self.alignment.len() <= column {
             self.alignment.resize(column + 1, None);
         }
@@ -522,6 +532,15 @@ impl<'a> BigTable<'a> {
         let columns = self.header_fields.len();
         if let Some(column) = (columns..self.alignment.len()).find(|&c| self.alignment[c].is_some()) {
             return Err(format!("The table has no column {column}: it has {columns}."));
+        }
+        // A width for each column, no more and no fewer (13 December 2026:
+        // more widths than fields drew lines past the fields, and panicked)
+        let given = match &self.column_widths {
+            Some(widths) => widths.len(),
+            None => self.percents.len(),
+        };
+        if given != 0 && given != columns {
+            return Err(format!("The table has {columns} columns and {given} widths: give one for each column."));
         }
         // setVertLines, as the last of the setters that call it leaves them
         self.set_wrap_widths(pdf.fonts(), rows);

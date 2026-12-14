@@ -1,12 +1,13 @@
 // @pdfjet/core/draw in Node, Deno and browsers: the classes of drawing.js,
 // the module loaded at the first PDF.create(), or by init() before it.
-import { init } from "./index.js";
+import { init, loadingModule } from "./index.js";
 import { ready, restarted } from "./core.js";
 import { setLoader } from "./drawing.js";
 
 setLoader(async () => {
     if (restarted()) await restarted();
-    if (!ready()) await init();
+    // As pdf() waits: for the module, and for a load of another under way
+    if (!ready() || loadingModule()) await init();
 });
 
 export { init };

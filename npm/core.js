@@ -799,8 +799,18 @@ export function drawNew(owner, options) {
     return [module, n];
 }
 
+// A number that is not one, NaN or an infinity, refused: JSON writes it null,
+// which the engine takes for a value not given (13 December 2026: a line at
+// y = NaN was drawn at 0)
+function finite(key, value) {
+    if (typeof value === "number" && !Number.isFinite(value)) {
+        throw new PdfjetError(`${key}: a number, not ${value}`);
+    }
+    return value;
+}
+
 export function drawCall([module, n], op) {
-    const json = utf8.encode(JSON.stringify(op));
+    const json = utf8.encode(JSON.stringify(op, finite));
     return inModule(module, () => {
         const p = put(json);
         try {

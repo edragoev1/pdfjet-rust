@@ -63,6 +63,11 @@ export function init(source) {
     return load;
 }
 
+/** A load of a module under way, which a PDF waits for: internal */
+export function loadingModule() {
+    return loading;
+}
+
 export async function pdf(document, options) {
     if (restarted()) await restarted();
     if (!ready() || loading) await init();
