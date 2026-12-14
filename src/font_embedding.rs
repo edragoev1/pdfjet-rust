@@ -10,6 +10,10 @@ use crate::pdf::{Pdf, deflate};
 
 pub fn add_embedded_fonts(pdf: &mut Pdf) -> Result<(), String> {
     for i in 0..pdf.fonts.len() {
+        // A font of a face before it is that font's object, written once
+        if pdf.fonts[..i].iter().any(|o| o.obj_number == pdf.fonts[i].obj_number) {
+            continue;
+        }
         let (base_font, kept) = embed_font_program(pdf, i)?;
         add_font_descriptor_object(pdf, i, &base_font);
         add_cid_font_dictionary_object(pdf, i, &base_font, kept.as_deref());

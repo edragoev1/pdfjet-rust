@@ -654,8 +654,15 @@ impl Pdf {
         if self.ligatures {
             font.set_ligatures(true);
         }
-        let reserved = self.core.reserve_obj_number();
-        debug_assert_eq!(reserved, n);
+        // A font of a face the PDF has already is that font's object: one
+        // Type0 font for both, the pages naming it once; each keeps its own
+        // size, kerning and ligatures for drawing
+        if let Some(o) = self.fonts.iter().find(|o| o.name == font.name && o.checksum == font.checksum) {
+            font.obj_number = o.obj_number;
+        } else {
+            let reserved = self.core.reserve_obj_number();
+            debug_assert_eq!(reserved, n);
+        }
         self.fonts.push(font);
         Ok(self.fonts.len() - 1)
     }
@@ -979,7 +986,11 @@ impl Pdf {
         c.s("<<\n");
         if !self.fonts.is_empty() {
             c.s("/Font\n<<\n");
-            for font in &self.fonts {
+            for (i, font) in self.fonts.iter().enumerate() {
+                // Fonts of one face share one object, named once
+                if self.fonts[..i].iter().any(|o| o.obj_number == font.obj_number) {
+                    continue;
+                }
                 c.s(&format!("/F{0} {0} 0 R\n", font.obj_number));
             }
             c.s(">>\n");
