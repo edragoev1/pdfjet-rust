@@ -796,6 +796,61 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         verapdf(name, file);
     }
     const qb = await PDF.create({ title: "t" });
+    {
+        // Paths, as examples/path_draw.rs draws them with the engine's Path:
+        // the same PDF. The square's first point is in it twice, and
+        // scaleBy scales it once, as Java's
+        const name = "draw: paths";
+        const { Path, Point, CapStyle, JoinStyle } = draw;
+        const doc = await PDF.create({ title: "Paths" });
+        const page = new Page(doc, Letter.PORTRAIT);
+        const shape = (...points) => {
+            const p = new Path();
+            for (const [x, y, c] of points) p.add(new Point(x, y, c));
+            return p;
+        };
+        const C = Point.CONTROL_POINT_C;
+        const ends = [
+            shape([0, 100], [50, 0], [100, 100]).setStrokeColor(0x006400).setFillShape(true).setLocation(50, 50),
+            shape([0, 0], [80, 60], [160, 0], [240, 60]).setStrokeColor("blue").setStrokeWidth(4)
+                .setStrokeDashPattern("[8 6] 0").setLineCapStyle(CapStyle.ROUND).setLineJoinStyle(JoinStyle.ROUND)
+                .setLocation(250, 70),
+            shape([50, 20], [50, -10, C], [0, -10, C], [0, 30], [0, 60, C], [40, 70, C], [50, 100], [60, 70, C],
+                [100, 60, C], [100, 30], [100, -10, C], [50, -10, C], [50, 20])
+                .setStrokeColor("#8b0000").setStrokeWidth(2).setClosed(true).setLocation(50, 250),
+            shape([0, 0], [60, 80, Point.CONTROL_POINT_V], [120, 0], [180, 80, Point.CONTROL_POINT_Y], [240, 0])
+                .setStrokeWidth(1).setLocation(250, 260),
+        ].map((p) => p.drawOn(page));
+        const corner = new Point(0, 0);
+        const square = new Path().add(corner).add(new Point(40, 0)).add(new Point(40, 30)).add(new Point(0, 30))
+            .add(corner).scaleBy(2).setStrokeColor(0x800080).setStrokeWidth(1.5).setLineJoinStyle(JoinStyle.BEVEL)
+            .setLocation(50, 450);
+        ends.push(square.drawOn(page));
+        JSON.stringify(ends) === JSON.stringify([[150, 150], [490, 130], [150, 350], [490, 340], [130, 510]])
+            ? pass(`${name}: the largest x and y of their points`)
+            : fail(`${name}: their ends`, JSON.stringify(ends));
+        const file = path.join(work, "paths.pdf");
+        fs.writeFileSync(file, doc.complete());
+        const native = path.join(work, "paths-native.pdf");
+        execFileSync("cargo", ["run", "-q", "--release", "--example", "path_draw", native], {
+            cwd: path.join(here, ".."),
+        });
+        same(fs.readFileSync(file)) === same(fs.readFileSync(native))
+            ? pass(`${name}: the native engine's PDF`)
+            : fail(name, "not the native engine's PDF");
+        verapdf(name, file);
+    }
+    const qp = await PDF.create({ title: "t" });
+    const line = () => new draw.Path().add(new draw.Point(0, 0)).add(new draw.Point(9, 9));
+    refusedDraw("a dash pattern that is not one", () => {
+        line().setStrokeDashPattern("[3 3] 0 d 1 0 0 RG").drawOn(new Page(qp));
+    }, "a dash pattern is");
+    refusedDraw("a curve without the point it ends at", () => {
+        line().add(new draw.Point(5, 5, draw.Point.CONTROL_POINT_V)).drawOn(new Page(qp));
+    }, "cannot end on a control point");
+    refusedDraw("a cap style that is not one", () => {
+        line().setLineCapStyle("flat").drawOn(new Page(qp));
+    }, "lineCapStyle: butt, round or square");
     const bars = (type, text) => new draw.Barcode(type, text).setAltDescription("a code");
     refusedDraw("a barcode without its alt description", () => {
         new draw.Barcode(draw.Barcode.CODE_128, "x").drawOn(new Page(qb));

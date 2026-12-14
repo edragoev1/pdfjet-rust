@@ -17,7 +17,8 @@ use crate::builtin_faces::{NORMAL_WIDTH, face_name};
 use crate::color_names::color_of;
 use crate::font::{FontId, f};
 use crate::image::Image;
-use crate::page::{TRANSPARENT, color_to_rgb};
+use crate::page::{BUTT, MITER_JOIN, Point, TRANSPARENT, color_to_rgb};
+use crate::path::{Path, dash_pattern};
 use crate::pdf::{Compliance, Pdf, PdfOptions, Pieces};
 use crate::qrcode::{LEVEL_H, LEVEL_L, LEVEL_M, LEVEL_Q, draw_qr_code_in, qr_modules};
 use crate::rect::draw_rect_on;
@@ -217,6 +218,7 @@ impl Session {
             "textBlock" => self.text_block(op),
             "bigTable" => self.big_table(op),
             "barcode" => self.barcode(op),
+            "path" => self.path(op),
             "rect" => {
                 let page = self.page_of(op)?;
                 let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
@@ -327,6 +329,68 @@ impl Session {
         let (x, y) = (f(x), f(y));
         let (_, right) = draw_linear(&mut self.pdf.page(page), &code, x, y, module, h, digits, ink, alt);
         Ok(json!({"x": right, "y": f(y + height)}))
+    }
+
+    /// A path, as Java's Path: points, each [x, y] or [x, y, "c" | "v" |
+    /// "y"], a control point of a curve; drawn offset by x and y; stroked
+    /// in color, strokeWidth (0.5) wide, in a dashPattern, its lineCapStyle
+    /// and lineJoinStyle "butt" | "round" | "square" and "miter" | "round" |
+    /// "bevel", and closed; or filled with fillShape. Returns the largest x
+    /// and y of its points
+    fn path(&mut self, op: &Value) -> Result<Value, String> {
+        let page = self.page_of(op)?;
+        let bad = || "points: [x, y] or [x, y, \"c\" | \"v\" | \"y\"], each".to_string();
+        let mut points = Vec::new();
+        for point in op.get("points").and_then(Value::as_array).ok_or_else(bad)? {
+            let a = point.as_array().filter(|a| a.len() == 2 || a.len() == 3).ok_or_else(bad)?;
+            let n = |v: &Value| v.as_f64().filter(|n| n.is_finite()).ok_or_else(bad);
+            let control = match a.get(2).map(|c| c.as_str()) {
+                None => None,
+                Some(Some("c")) => Some(b'c'),
+                Some(Some("v")) => Some(b'v'),
+                Some(Some("y")) => Some(b'y'),
+                Some(_) => return Err(bad()),
+            };
+            points.push(Point { x: f(n(&a[0])?), y: f(n(&a[1])?), control });
+        }
+        let cap = match text(op, "lineCapStyle")? {
+            "" | "butt" => BUTT,
+            "round" => 1,
+            "square" => 2,
+            _ => return Err("lineCapStyle: butt, round or square".into()),
+        };
+        let join = match text(op, "lineJoinStyle")? {
+            "" | "miter" => MITER_JOIN,
+            "round" => 1,
+            "bevel" => 2,
+            _ => return Err("lineJoinStyle: miter, round or bevel".into()),
+        };
+        let pattern = match text(op, "dashPattern")? {
+            "" => "[] 0".to_string(),
+            pattern => dash_pattern(pattern).map_err(|e| format!("dashPattern: {e}"))?,
+        };
+        let width = num(op, "strokeWidth", 0.5)?;
+        if width < 0.0 {
+            return Err("strokeWidth: 0 or more".into());
+        }
+        let ink = color(op, "color", 0)?;
+        let path = Path {
+            points,
+            color: if ink == TRANSPARENT { 0 } else { ink },
+            width,
+            pattern,
+            fill_shape: flag(op, "fillShape")?,
+            closed: flag(op, "closed")?,
+            line_cap_style: cap,
+            line_join_style: join,
+            x: num(op, "x", 0.0)?,
+            y: num(op, "y", 0.0)?,
+        };
+        if let Some(problem) = path.problem() {
+            return Err(problem.into());
+        }
+        let (x, y) = path.draw_on(&mut self.pdf.page(page));
+        Ok(json!({"x": x, "y": y}))
     }
 
     fn text_line(&mut self, op: &Value) -> Result<Value, String> {

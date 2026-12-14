@@ -658,6 +658,107 @@ export class Image {
     }
 }
 
+/** A point of a Path; a control point of a curve with Point.CONTROL_POINT_C (two), _V or _Y (one) */
+export class Point {
+    static CONTROL_POINT_C = "c";
+    static CONTROL_POINT_V = "v";
+    static CONTROL_POINT_Y = "y";
+    x;
+    y;
+    controlPoint;
+    constructor(x = 0, y = 0, controlPoint = null) {
+        if (controlPoint != null && !["c", "v", "y"].includes(controlPoint)) {
+            throw new TypeError("Point: Point.CONTROL_POINT_C, _V or _Y");
+        }
+        this.x = x;
+        this.y = y;
+        this.controlPoint = controlPoint;
+    }
+    setLocation(x, y) {
+        this.x = x;
+        this.y = y;
+        return this;
+    }
+    getX() {
+        return this.x;
+    }
+    getY() {
+        return this.y;
+    }
+}
+
+/** The ends of a stroked path's lines */
+export const CapStyle = Object.freeze({ BUTT: "butt", ROUND: "round", PROJECTING_SQUARE: "square" });
+/** The corners of a stroked path */
+export const JoinStyle = Object.freeze({ MITER: "miter", ROUND: "round", BEVEL: "bevel" });
+
+/**
+ * A path of straight lines and curves, as Java's Path: new Path().add(new Point(0, 0)).add(new Point(100, 0)),
+ * its points offset by its location; stroked, or filled with setFillShape(true). Decoration, which a screen reader
+ * skips
+ */
+export class Path {
+    #points = [];
+    #o = { x: 0, y: 0 };
+    add(point) {
+        if (!(point instanceof Point)) throw new TypeError("add: a Point");
+        this.#points.push(point);
+        return this;
+    }
+    /** The dashes and gaps of its line, and the phase, as "[3 2] 0"; "[] 0", solid, unless set */
+    setStrokeDashPattern(pattern) {
+        this.#o.dashPattern = pattern;
+        return this;
+    }
+    /** 0.5 unless set */
+    setStrokeWidth(width) {
+        this.#o.strokeWidth = width;
+        return this;
+    }
+    /** Its color, stroked or filled: black unless set */
+    setStrokeColor(color) {
+        this.#o.color = color;
+        return this;
+    }
+    /** Its last point joined to its first */
+    setClosed(closed) {
+        this.#o.closed = closed;
+        return this;
+    }
+    /** Filled, not stroked */
+    setFillShape(fillShape) {
+        this.#o.fillShape = fillShape;
+        return this;
+    }
+    setLineCapStyle(style) {
+        this.#o.lineCapStyle = style;
+        return this;
+    }
+    setLineJoinStyle(style) {
+        this.#o.lineJoinStyle = style;
+        return this;
+    }
+    /** Where its points' (0, 0) is drawn */
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    /** Its points scaled by the factor, each once, however many times it is in the path */
+    scaleBy(factor) {
+        for (const point of new Set(this.#points)) {
+            point.x *= factor;
+            point.y *= factor;
+        }
+        return this;
+    }
+    /** Drawn: the largest x and y of its points, [x, y] */
+    drawOn(page) {
+        const points = this.#points.map((p) => (p.controlPoint ? [p.x, p.y, p.controlPoint] : [p.x, p.y]));
+        return page.draw({ op: "path", ...this.#o, points });
+    }
+}
+
 /**
  * A barcode of bars, as Java's Barcode: new Barcode(Barcode.EAN_13, "0123456789012"). Barcode.UPC_A takes
  * 12 digits (or 11, the check digit added), EAN_13 13 (or 12), CODE_128 text of characters up to U+00FF

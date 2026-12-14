@@ -1671,7 +1671,7 @@ pub(crate) fn needs_shaping(font: &Font, text: &[u32]) -> bool {
     false
 }
 
-fn path_error(path: &[Point]) -> &'static str {
+pub(crate) fn path_error(path: &[Point]) -> &'static str {
     const CURVE: &str = "A curve of a path has two \"c\" control points, or one \"v\" or \"y\" control point, before the point it ends at.";
     let (mut run, mut operator) = (0, 0u8);
     for p in &path[1..] {

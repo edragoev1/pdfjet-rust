@@ -59,6 +59,7 @@ pub mod markup;
 pub mod otf;
 pub mod page;
 pub mod paragraph;
+pub mod path;
 pub mod pdf;
 pub mod pdf_obj;
 pub mod pdf_reader;

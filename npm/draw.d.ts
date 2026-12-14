@@ -102,7 +102,7 @@ export declare class Page {
 }
 
 /** Where a drawing ended: [x, y] */
-export type Point = [number, number];
+export type XY = [number, number];
 
 export interface TextLineOptions {
     x?: number;
@@ -141,7 +141,7 @@ export declare class TextLine {
     setURIAction(uri: string): this;
     getWidth(): number;
     /** Drawn: the end of the line, [x + its width, y] */
-    drawOn(page: Page): Point;
+    drawOn(page: Page): XY;
 }
 
 export interface TextBlockOptions {
@@ -191,7 +191,7 @@ export declare class TextBlock {
     /** The height it is drawn, its lines and its padding */
     getHeight(): number;
     /** Drawn: its bottom right corner, [x, y] */
-    drawOn(page: Page): Point;
+    drawOn(page: Page): XY;
 }
 
 /** A rectangle: a border if a border color is set (0.5 points wide), filled if a fill color is */
@@ -204,7 +204,7 @@ export declare class Rect {
     setBorderWidth(width: number): this;
     setCornerRadius(radius: number): this;
     /** Drawn: its bottom right corner, [x, y] */
-    drawOn(page: Page): Point;
+    drawOn(page: Page): XY;
 }
 
 /** A straight line, 0.5 points wide and black unless set */
@@ -215,7 +215,7 @@ export declare class Line {
     setColor(color: ColorValue): this;
     setWidth(width: number): this;
     /** Drawn: its bottom right corner, [x, y] */
-    drawOn(page: Page): Point;
+    drawOn(page: Page): XY;
 }
 
 /** An image of the PDF, a PNG, a JPEG or a BMP, read once however often it is drawn */
@@ -230,7 +230,55 @@ export declare class Image {
     /** What it shows, for screen readers: PDF/UA needs it */
     setAltDescription(text: string): this;
     /** Drawn: its bottom right corner, [x, y] */
-    drawOn(page: Page): Point;
+    drawOn(page: Page): XY;
+}
+
+/** A point of a Path; a control point of a curve with Point.CONTROL_POINT_C (two), _V or _Y (one) */
+export declare class Point {
+    static readonly CONTROL_POINT_C: "c";
+    static readonly CONTROL_POINT_V: "v";
+    static readonly CONTROL_POINT_Y: "y";
+    x: number;
+    y: number;
+    controlPoint: "c" | "v" | "y" | null;
+    constructor(x?: number, y?: number, controlPoint?: "c" | "v" | "y" | null);
+    setLocation(x: number, y: number): this;
+    getX(): number;
+    getY(): number;
+}
+
+/** The ends of a stroked path's lines */
+export declare const CapStyle: { readonly BUTT: "butt"; readonly ROUND: "round"; readonly PROJECTING_SQUARE: "square" };
+export type CapStyleValue = "butt" | "round" | "square";
+/** The corners of a stroked path */
+export declare const JoinStyle: { readonly MITER: "miter"; readonly ROUND: "round"; readonly BEVEL: "bevel" };
+export type JoinStyleValue = "miter" | "round" | "bevel";
+
+/**
+ * A path of straight lines and curves, as Java's Path: new Path().add(new Point(0, 0)).add(new Point(100, 0)),
+ * its points offset by its location; stroked, or filled with setFillShape(true). Decoration, which a screen reader
+ * skips
+ */
+export declare class Path {
+    add(point: Point): this;
+    /** The dashes and gaps of its line, and the phase, as "[3 2] 0"; "[] 0", solid, unless set */
+    setStrokeDashPattern(pattern: string): this;
+    /** 0.5 unless set */
+    setStrokeWidth(width: number): this;
+    /** Its color, stroked or filled: black unless set */
+    setStrokeColor(color: ColorValue): this;
+    /** Its last point joined to its first */
+    setClosed(closed: boolean): this;
+    /** Filled, not stroked */
+    setFillShape(fillShape: boolean): this;
+    setLineCapStyle(style: CapStyleValue): this;
+    setLineJoinStyle(style: JoinStyleValue): this;
+    /** Where its points' (0, 0) is drawn */
+    setLocation(x: number, y: number): this;
+    /** Its points scaled by the factor, each once, however many times it is in the path */
+    scaleBy(factor: number): this;
+    /** Drawn: the largest x and y of its points, [x, y] */
+    drawOn(page: Page): XY;
 }
 
 /**
@@ -244,7 +292,7 @@ export declare class Barcode {
     constructor(type: "ean13" | "upca" | "code128", text: string);
     /** Its top left corner */
     setLocation(x: number, y: number): this;
-    getLocation(): Point;
+    getLocation(): XY;
     /** The width of its narrowest bar, in points: 0.75 unless set */
     setModuleLength(moduleLength: number): this;
     /** The height of its bars, in modules: 50 unless set */
@@ -256,7 +304,7 @@ export declare class Barcode {
     /** What it holds, for screen readers: it needs one */
     setAltDescription(text: string): this;
     /** Drawn: its bottom right corner, [x, y] */
-    drawOn(page: Page): Point;
+    drawOn(page: Page): XY;
 }
 
 /** QR code error correction, the share of it that may be lost and still read: L 7%, M 15%, Q 25%, H 30% */
@@ -275,7 +323,7 @@ export declare class QRCode {
     /** What it holds, for screen readers: it needs one */
     setAltDescription(text: string): this;
     /** Drawn: its bottom right corner, [x, y] */
-    drawOn(page: Page): Point;
+    drawOn(page: Page): XY;
 }
 
 /**

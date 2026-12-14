@@ -11,6 +11,7 @@ setLoader(async () => {
 export { init };
 export {
     PDF, Font, Page, TextLine, TextBlock, Rect, Line, Image, BigTable, Barcode, QRCode, ErrorCorrectionLevel,
+    Path, Point, CapStyle, JoinStyle,
     Color, Letter, Legal, A3, A4, A5, Compliance, Alignment, StructElem, PdfjetError,
 } from "./drawing.js";
 export { prepareFont, PreparedFont } from "./core.js";
