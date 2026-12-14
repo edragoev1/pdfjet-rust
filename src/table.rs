@@ -718,6 +718,12 @@ impl Table {
         }
     }
 
+    /// The name BigTable gives set_text_alignment_in_column, so that either
+    /// table takes the call
+    pub fn set_text_alignment(&mut self, column: usize, a: CellAlignment) {
+        self.set_text_alignment_in_column(column, a);
+    }
+
     pub fn set_text_alignment_in_column(&mut self, index: usize, a: CellAlignment) {
         self.wrapped_cache = None;
         for row in &mut self.data {
@@ -1522,4 +1528,24 @@ fn split_at(text: &[u32], ch: u32) -> Vec<Vec<u32>> {
 fn wrap_text(cell: &Cell, fonts: &[Font], text: &[u32], width: f64) -> Vec<Vec<u32>> {
     let measure = |t: &[u32]| cell.width_of(fonts, t);
     cell_lines(text, width, &measure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn set_text_alignment_is_big_tables_name_for_set_text_alignment_in_column() {
+        let rows = (0..4)
+            .map(|r| {
+                (0..3).map(|c| Cell::new(0, 10.0, format!("r{r}c{c}").chars().map(|c| c as u32).collect())).collect()
+            })
+            .collect();
+        let mut table = Table::new(rows);
+        table.set_text_alignment(1, CellAlignment::Right);
+        for row in &table.data {
+            assert!(matches!(row[0].alignment, CellAlignment::Left));
+            assert!(matches!(row[1].alignment, CellAlignment::Right));
+        }
+    }
 }
