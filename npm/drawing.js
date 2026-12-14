@@ -4,7 +4,7 @@
 // the WebAssembly module (draw_api.rs), which draws it as a Rust program
 // would. Coordinates are points from the top left of the page, as Java's.
 
-import { PdfjetError, drawCall, drawClose, drawComplete, drawFont, drawImage, drawNew } from "./core.js";
+import { PdfjetError, drawCall, drawClose, drawComplete, drawFont, drawImage, drawNew, drawSvg } from "./core.js";
 
 export { PdfjetError };
 
@@ -848,6 +848,64 @@ export class QRCode {
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page) {
         return page.draw({ op: "barcode", ...this.#o });
+    }
+}
+
+/**
+ * An SVG, as Java's SVGImage: new SVGImage(pdf, svg), the SVG's text or its bytes, read once and drawn as often
+ * as wanted. Its text, if it has any, in Plex Sans and its bold unless setFont and setBoldFont set others
+ */
+export class SVGImage {
+    #id;
+    #width;
+    #height;
+    #o = { x: 0, y: 0, scale: 1 };
+    constructor(pdf, svg) {
+        const read = drawSvg(handleOf(pdf), svg);
+        this.#id = read.svg;
+        this.#width = read.width;
+        this.#height = read.height;
+    }
+    /** Its top left corner */
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    /** Scaled by the factor, from its size as read */
+    scaleBy(factor) {
+        this.#o.scale *= factor;
+        return this;
+    }
+    getWidth() {
+        return Math.fround(this.#width * Math.fround(this.#o.scale));
+    }
+    getHeight() {
+        return Math.fround(this.#height * Math.fround(this.#o.scale));
+    }
+    /** What it shows, for screen readers: PDF/UA needs it */
+    setAltDescription(text) {
+        this.#o.altDescription = text;
+        return this;
+    }
+    /** The language whose choices of its switch elements are drawn: the PDF's unless set */
+    setLanguage(language) {
+        this.#o.language = language;
+        return this;
+    }
+    /** The font of its text */
+    setFont(font) {
+        this.#o.font = fontOf(font, "setFont").id;
+        return this;
+    }
+    /** The font of its text of a weight of 600 or more */
+    setBoldFont(font) {
+        this.#o.boldFont = fontOf(font, "setBoldFont").id;
+        return this;
+    }
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page) {
+        return page.draw({ op: "svg", ...this.#o, svg: this.#id });
     }
 }
 

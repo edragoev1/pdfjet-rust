@@ -564,6 +564,18 @@ pub unsafe extern "C" fn draw_add_image(n: u32, data: *const u8, data_len: usize
     with_draw(n, |s| s.add_image(data))
 }
 
+/// An SVG of the PDF, read with its text: {"svg", "width", "height"}
+///
+/// # Safety
+///
+/// The pointer and its length are bytes of this module's memory, as JavaScript
+/// writes them there after `alloc`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn draw_add_svg(n: u32, data: *const u8, data_len: usize) -> i32 {
+    let data = unsafe { bytes(data, data_len) };
+    with_draw(n, |s| s.add_svg(data))
+}
+
 /// The PDF completed and let go: 0 and its bytes in the result, or 1 and
 /// the words of its refusal
 #[unsafe(no_mangle)]

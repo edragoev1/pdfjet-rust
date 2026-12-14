@@ -22,6 +22,8 @@ use crate::path::{Path, dash_pattern};
 use crate::pdf::{Compliance, Pdf, PdfOptions, Pieces};
 use crate::qrcode::{LEVEL_H, LEVEL_L, LEVEL_M, LEVEL_Q, draw_qr_code_in, qr_modules};
 use crate::rect::draw_rect_on;
+use crate::svg::draw_svg_on;
+use crate::svg_image::{SvgImage, decode_svg};
 use crate::text_block::{Alignment, TextBlock};
 use crate::text_line::TextLine;
 
@@ -35,6 +37,7 @@ pub struct Session {
     built_in: HashMap<String, FontId>,
     by_bytes: HashMap<usize, FontId>,
     images: Vec<Image>,
+    svgs: Vec<SvgImage>,
 }
 
 /// The value of a key: a number, or the default without it
@@ -114,7 +117,14 @@ impl Session {
         pdf.set_title(text(options, "title")?);
         let language = text(options, "language")?;
         pdf.set_language(if language.is_empty() { "en-US" } else { language });
-        Ok(Session { pdf, faces, built_in: HashMap::new(), by_bytes: HashMap::new(), images: Vec::new() })
+        Ok(Session {
+            pdf,
+            faces,
+            built_in: HashMap::new(),
+            by_bytes: HashMap::new(),
+            images: Vec::new(),
+            svgs: Vec::new(),
+        })
     }
 
     /// A font of the bytes given, an .otf or a .ttf: its number. The same
@@ -140,6 +150,14 @@ impl Session {
         let (w, h) = (image.width(), image.height());
         self.images.push(image);
         Ok(json!({"image": self.images.len() - 1, "width": w, "height": h}))
+    }
+
+    /// An SVG read, with its text: its number, width and height
+    pub fn add_svg(&mut self, bytes: &[u8]) -> Result<Value, String> {
+        let svg = SvgImage::new_with_text(&decode_svg(bytes)?)?;
+        let (w, h) = (svg.get_width(), svg.get_height());
+        self.svgs.push(svg);
+        Ok(json!({"svg": self.svgs.len() - 1, "width": w, "height": h}))
     }
 
     /// A built-in font: "family" ("Plex Sans", "Cascadia Mono"), "weight"
@@ -219,6 +237,7 @@ impl Session {
             "bigTable" => self.big_table(op),
             "barcode" => self.barcode(op),
             "path" => self.path(op),
+            "svg" => self.svg(op),
             "rect" => {
                 let page = self.page_of(op)?;
                 let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
@@ -391,6 +410,50 @@ impl Session {
         }
         let (x, y) = path.draw_on(&mut self.pdf.page(page));
         Ok(json!({"x": x, "y": y}))
+    }
+
+    /// An SVG read before, as Java's SVGImage: scaled by scale (1), its top
+    /// left at x and y, one Figure of its altDescription; its paths of the
+    /// language's choices (the PDF's unless given); its text in the font,
+    /// a weight of 600 or more in boldFont, Plex Sans and its bold unless
+    /// given. Returns its bottom right corner. The SVG read is kept as it
+    /// was, to be drawn again
+    fn svg(&mut self, op: &Value) -> Result<Value, String> {
+        let page = self.page_of(op)?;
+        let id = index(op, "svg")?;
+        let scale = num(op, "scale", 1.0)?;
+        if scale <= 0.0 {
+            return Err("scale: more than 0".into());
+        }
+        let read = self.svgs.get(id).ok_or("svg: not an SVG of this PDF")?;
+        let mut svg = read.deep_clone();
+        if scale != 1.0 {
+            svg.scale_by(scale);
+        }
+        svg.set_location(num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+        let has_text = svg.paths.iter().any(|p| p.text.is_some());
+        let (font, bold) = match (op.get("font").filter(|v| !v.is_null()), op.get("boldFont").filter(|v| !v.is_null()))
+        {
+            (None, None) if !has_text => (None, None),
+            (font, bold) => {
+                let font = match font {
+                    Some(_) => self.font_of(op)?,
+                    None => self.builtin_font(&json!({"family": "Plex Sans"}))?,
+                };
+                let bold = match bold {
+                    Some(_) => self.font_of(&json!({"font": op["boldFont"]}))?,
+                    None => self.builtin_font(&json!({"family": "Plex Sans", "weight": 700}))?,
+                };
+                (Some(font), Some(bold))
+            }
+        };
+        let language = match text(op, "language")? {
+            "" => self.pdf.language.clone(),
+            language => language.to_string(),
+        };
+        let (x, y, w, h) = (svg.x, svg.y, svg.get_width(), svg.get_height());
+        draw_svg_on(&mut self.pdf.page(page), &svg, text(op, "altDescription")?, &language, font, bold)?;
+        Ok(json!({"x": f(x + w), "y": f(y + h)}))
     }
 
     fn text_line(&mut self, op: &Value) -> Result<Value, String> {

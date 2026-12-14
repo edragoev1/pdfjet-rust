@@ -327,6 +327,30 @@ export declare class QRCode {
 }
 
 /**
+ * An SVG, as Java's SVGImage: new SVGImage(pdf, svg), the SVG's text or its bytes, read once and drawn as often
+ * as wanted. Its text, if it has any, in Plex Sans and its bold unless setFont and setBoldFont set others
+ */
+export declare class SVGImage {
+    constructor(pdf: PDF, svg: string | Uint8Array | ArrayBuffer);
+    /** Its top left corner */
+    setLocation(x: number, y: number): this;
+    /** Scaled by the factor, from its size as read */
+    scaleBy(factor: number): this;
+    getWidth(): number;
+    getHeight(): number;
+    /** What it shows, for screen readers: PDF/UA needs it */
+    setAltDescription(text: string): this;
+    /** The language whose choices of its switch elements are drawn: the PDF's unless set */
+    setLanguage(language: string): this;
+    /** The font of its text */
+    setFont(font: Font): this;
+    /** The font of its text of a weight of 600 or more */
+    setBoldFont(font: Font): this;
+    /** Drawn: its bottom right corner, [x, y] */
+    drawOn(page: Page): XY;
+}
+
+/**
  * A table of any number of rows, drawn a row at a time on as many pages as it takes, its header at the top of
  * each. Fields too long for their columns wrap. As Java's BigTable:
  * new BigTable(pdf, headerFont, rowsFont, Letter.PORTRAIT).setTableData(header, rows).complete()

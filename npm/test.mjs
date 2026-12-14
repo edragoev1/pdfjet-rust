@@ -840,6 +840,39 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
             : fail(name, "not the native engine's PDF");
         verapdf(name, file);
     }
+    {
+        // SVGs, as examples/svg_draw.rs draws them with the engine's
+        // SvgImage: the same PDF. The shapes read once, drawn twice
+        const name = "draw: SVG images";
+        const images = path.join(here, "..", "testdata", "markdown-images");
+        const files = [path.join(images, "chart.svg"), path.join(here, "..", "json-examples", "logo.svg"),
+            path.join(images, "shapes.svg")];
+        const doc = await PDF.create({ title: "SVG images" });
+        const page = new Page(doc, Letter.PORTRAIT);
+        const chart = new draw.SVGImage(doc, fs.readFileSync(files[0], "utf8"));
+        const logo = new draw.SVGImage(doc, fs.readFileSync(files[1]));
+        const shapes = new draw.SVGImage(doc, fs.readFileSync(files[2]));
+        const ends = [
+            chart.setLocation(50, 50).setAltDescription("A bar chart").drawOn(page),
+            logo.scaleBy(2).setLocation(50, 400).setAltDescription("Acme Consulting").drawOn(page),
+            shapes.setLocation(350, 400).setAltDescription("Shapes").drawOn(page),
+            shapes.scaleBy(0.5).setLocation(350, 600).setAltDescription("Shapes, smaller").drawOn(page),
+        ];
+        const [x, y] = ends[3];
+        x === 350 + shapes.getWidth() && y === 600 + shapes.getHeight()
+            ? pass(`${name}: their bottom right corners`)
+            : fail(`${name}: their corners`, JSON.stringify(ends));
+        const file = path.join(work, "svgs.pdf");
+        fs.writeFileSync(file, doc.complete());
+        const native = path.join(work, "svgs-native.pdf");
+        execFileSync("cargo", ["run", "-q", "--release", "--example", "svg_draw", ...files, native], {
+            cwd: path.join(here, ".."),
+        });
+        same(fs.readFileSync(file)) === same(fs.readFileSync(native))
+            ? pass(`${name}: the native engine's PDF`)
+            : fail(name, "not the native engine's PDF");
+        verapdf(name, file);
+    }
     const qp = await PDF.create({ title: "t" });
     const line = () => new draw.Path().add(new draw.Point(0, 0)).add(new draw.Point(9, 9));
     refusedDraw("a dash pattern that is not one", () => {
@@ -848,6 +881,11 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     refusedDraw("a curve without the point it ends at", () => {
         line().add(new draw.Point(5, 5, draw.Point.CONTROL_POINT_V)).drawOn(new Page(qp));
     }, "cannot end on a control point");
+    refusedDraw("an SVG that is not one", () => new draw.SVGImage(qp, "<svg><g></svg>"), "parsing SVG: The element g");
+    refusedDraw("an SVG scaled by nothing", () => {
+        new draw.SVGImage(qp, '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>').scaleBy(0)
+            .drawOn(new Page(qp));
+    }, "scale: more than 0");
     refusedDraw("a cap style that is not one", () => {
         line().setLineCapStyle("flat").drawOn(new Page(qp));
     }, "lineCapStyle: butt, round or square");

@@ -834,6 +834,18 @@ export function drawImage([module, n], image) {
     });
 }
 
+export function drawSvg([module, n], svg) {
+    const bytes = typeof svg === "string" ? new TextEncoder().encode(svg) : bytesOf(svg, "new SVGImage(pdf, svg)");
+    return inModule(module, () => {
+        const p = put(bytes);
+        try {
+            return answerOf(module.draw_add_svg(n, p, bytes.length));
+        } finally {
+            module.dealloc(p, bytes.length);
+        }
+    });
+}
+
 export function drawComplete(owner, [module, n]) {
     return inModule(module, () => {
         releaseDraws.unregister(owner);
