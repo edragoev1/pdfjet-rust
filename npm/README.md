@@ -163,6 +163,51 @@ await writeFile(`invoice-${order.number}.pdf`, await doc.pdf());
 | `header`, `footer` | on every page: `paragraph`, `image`, `barcode`, `columns` |
 | `add(element)` | any element, as an object |
 
+## Drawing on pages
+
+When the page is yours to lay out, `@pdfjet/core/draw` draws on it with
+typed classes, as PDFjet does in Java and .NET: a `TextLine` at a point, a
+`TextBlock` in a width, a `Table`, a `BigTable` of thousands of rows, a
+barcode, a path, a PNG, JPEG or SVG image. You give each place; the PDF is
+still tagged for screen readers and PDF/A-3a, so an image or a barcode needs
+its alternate description, and is refused without one.
+
+```ts
+import { PDF, Font, Page, TextLine, TextBlock, QRCode, Table, Cell, Letter, StructElem } from "@pdfjet/core/draw";
+import { writeFile } from "node:fs/promises";
+
+const pdf = await PDF.create({ title: "Order 1042", language: "en-US" });
+const regular = new Font(pdf, "Plex Sans", { size: 10 });
+const bold = new Font(pdf, "Plex Sans", { weight: 600, size: 10 });
+const page = new Page(pdf, Letter.PORTRAIT);
+
+new TextLine(bold, "Order 1042").setStructureType(StructElem.H1).setFontSize(20).setLocation(50, 60).drawOn(page);
+const [, y] = new TextBlock(regular, "Thank you for your order. It ships within two business days.")
+  .setLocation(50, 80).setWidth(360).drawOn(page);
+new QRCode("https://example.com/orders/1042").setLocation(480, 40).setAltDescription("The order's page")
+  .drawOn(page);
+
+const rows = [["Item", "Quantity", "Price"], ["Paper, A4", "4", "23.96"], ["Toner", "1", "89.00"]];
+new Table()
+  .setTableData(rows.map((row) => row.map((text) => new Cell(regular, text))))
+  .setHeaderRowStyle(bold, "white", "navy")
+  .autoAdjustColumnWidths()
+  .rightAlignNumbers()
+  .setLocation(50, 50)
+  .setFirstPageTopMargin(y + 20)
+  .drawOn(page);
+
+await writeFile("order.pdf", pdf.complete());
+```
+
+`drawOn` returns where the drawing ended, `[x, y]`, so the next one can
+start below it. Each page is written to the PDF when the next one is
+added, so draw on a page before you add the next. The classes run in Node
+and in Cloudflare Workers.
+
+The builder and the JSON document lay the pages out for you; the classes let
+you place each thing yourself. Use whichever suits the document.
+
 ## Cloudflare Workers
 
 The package has a build for Workers: Wrangler bundles its WebAssembly with
