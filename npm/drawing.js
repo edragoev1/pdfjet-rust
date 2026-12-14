@@ -909,6 +909,193 @@ export class SVGImage {
     }
 }
 
+/** The sides of a Cell's border */
+export const Border = Object.freeze({ TOP: "top", BOTTOM: "bottom", LEFT: "left", RIGHT: "right", ALL: "all" });
+
+/** A cell of a Table, as Java's: new Cell(font, text), its text wrapped to its column, broken at its line feeds */
+export class Cell {
+    #font;
+    #o = { borders: [] };
+    constructor(font, text = "") {
+        this.#font = fontOf(font, "Cell");
+        this.#o.text = String(text);
+    }
+    setFont(font) {
+        this.#font = fontOf(font, "setFont");
+        return this;
+    }
+    /** The font of the characters its font does not have */
+    setFallbackFont(font) {
+        this.#o.fallbackFont = fontOf(font, "setFallbackFont").id;
+        return this;
+    }
+    setText(text) {
+        this.#o.text = String(text);
+        return this;
+    }
+    getText() {
+        return this.#o.text;
+    }
+    /** The size of its text: its font's unless set */
+    setFontSize(size) {
+        this.#o.size = size;
+        return this;
+    }
+    /** All four sides' padding: 2 unless set */
+    setPadding(padding) {
+        this.#o.padding = { top: padding, bottom: padding, left: padding, right: padding };
+        return this;
+    }
+    setTopPadding(padding) {
+        this.#o.padding = { ...this.#o.padding, top: padding };
+        return this;
+    }
+    setBottomPadding(padding) {
+        this.#o.padding = { ...this.#o.padding, bottom: padding };
+        return this;
+    }
+    setLeftPadding(padding) {
+        this.#o.padding = { ...this.#o.padding, left: padding };
+        return this;
+    }
+    setRightPadding(padding) {
+        this.#o.padding = { ...this.#o.padding, right: padding };
+        return this;
+    }
+    setTextColor(color) {
+        this.#o.color = color;
+        return this;
+    }
+    setBackgroundColor(color) {
+        this.#o.backgroundColor = color;
+        return this;
+    }
+    /** A side of its border, Border.TOP and so on, shown or not */
+    setBorder(border, visible) {
+        this.#o.borders.push([border, visible]);
+        return this;
+    }
+    /** All of its border shown or not */
+    setBorders(borders) {
+        return this.setBorder(Border.ALL, borders);
+    }
+    setTextAlignment(alignment) {
+        this.#o.alignment = alignment;
+        return this;
+    }
+    /** What the engine draws: internal */
+    get data() {
+        return { ...this.#o, font: this.#font.id, size: this.#o.size ?? this.#font.getSize() };
+    }
+}
+
+/**
+ * A table of cells, as Java's Table: setTableData(rows), its first row the header, drawn again at the top of each
+ * page it takes. The setters of its columns act in the order they are called, after setTableData, as Java's
+ */
+export class Table {
+    #rows = [];
+    #steps = [];
+    #o = { x: 0, y: 0 };
+    #pages = [];
+    #end = [0, 0];
+    /** Its rows, each an array of Cells, the first the header */
+    setTableData(rows) {
+        if (!rows.every((row) => row.every((c) => c instanceof Cell))) {
+            throw new TypeError("setTableData: rows of Cells");
+        }
+        this.#rows = rows;
+        this.#steps = [];
+        return this;
+    }
+    /** The last rows, its totals, drawn after the others as its footer */
+    setNumberOfFooterRows(count) {
+        this.#o.footerRows = count;
+        return this;
+    }
+    /** Its top left corner, its top on the pages after the first too */
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    /** The top of its rows on the page it starts on, where it is not its location's */
+    setFirstPageTopMargin(margin) {
+        this.#o.firstPageTopMargin = margin;
+        return this;
+    }
+    setBottomMargin(margin) {
+        this.#o.bottomMargin = margin;
+        return this;
+    }
+    /** Each column as wide as its widest text */
+    autoAdjustColumnWidths() {
+        this.#steps.push(["autoAdjustColumnWidths"]);
+        return this;
+    }
+    /** Its columns made narrower, in proportion, to fit the width, if they are wider */
+    fitToWidth(width) {
+        this.#steps.push(["fitToWidth", width]);
+        return this;
+    }
+    /** Its columns made the width, in proportion */
+    setWidth(width) {
+        this.#steps.push(["setWidth", width]);
+        return this;
+    }
+    setColumnWidth(column, width) {
+        this.#steps.push(["setColumnWidth", column, width]);
+        return this;
+    }
+    setColumnWidthsInPercent(...percents) {
+        this.#steps.push(["setColumnWidthsInPercent", ...percents]);
+        return this;
+    }
+    /** The columns of numbers aligned to the right */
+    rightAlignNumbers() {
+        this.#steps.push(["rightAlignNumbers"]);
+        return this;
+    }
+    /** A column's alignment, the first column 0 */
+    setTextAlignmentInColumn(column, alignment) {
+        this.#steps.push(["setTextAlignmentInColumn", column, alignment]);
+        return this;
+    }
+    /** The borders of all of its cells shown or not */
+    setCellBorders(borders) {
+        this.#steps.push(["setCellBorders", borders]);
+        return this;
+    }
+    setCellBorderColor(color) {
+        this.#steps.push(["setCellBorderColor", color]);
+        return this;
+    }
+    /** Its header row in the font and the colors */
+    setHeaderRowStyle(font, textColor, backgroundColor) {
+        fontOf(font, "setHeaderRowStyle");
+        this.#steps.push(["setHeaderRowStyle", font.id, textColor, backgroundColor, font.getSize()]);
+        return this;
+    }
+    /**
+     * Drawn from the page, the last one added, onto as many new pages of the size (the page's unless given) as it
+     * takes: its right and its bottom, [x, y], on the last of getPages()
+     */
+    drawOn(page, pageSize = null) {
+        const rows = this.#rows.map((row) => row.map((c) => c.data));
+        const op = { op: "table", ...this.#o, rows, steps: this.#steps };
+        if (pageSize) [op.pageWidth, op.pageHeight] = pageSize;
+        const { pages, x, y } = call(page.pdf, { ...op, page: page.id });
+        const size = pageSize ?? [page.getWidth(), page.getHeight()];
+        this.#pages = pages.map((id) => (id === page.id ? page : new Page(page.pdf, size, pageOf, id)));
+        this.#end = [x, y];
+        return this.#end;
+    }
+    /** The pages it was drawn on, the first the page drawOn was given */
+    getPages() {
+        return this.#pages;
+    }
+}
+
 /**
  * A table of any number of rows, drawn a row at a time on as many pages as it takes, its header at the top of
  * each: new BigTable(pdf, headerFont, rowsFont, Letter.PORTRAIT), setTableData(header, rows), complete().

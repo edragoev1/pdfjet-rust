@@ -24,6 +24,7 @@ use crate::qrcode::{LEVEL_H, LEVEL_L, LEVEL_M, LEVEL_Q, draw_qr_code_in, qr_modu
 use crate::rect::draw_rect_on;
 use crate::svg::draw_svg_on;
 use crate::svg_image::{SvgImage, decode_svg};
+use crate::table::{ALL, BOTTOM, Cell, CellAlignment, FOOTER, LEFT, RIGHT, Side, TOP, Table};
 use crate::text_block::{Alignment, TextBlock};
 use crate::text_line::TextLine;
 
@@ -64,6 +65,17 @@ fn flag(op: &Value, key: &str) -> Result<bool, String> {
 
 fn index(op: &Value, key: &str) -> Result<usize, String> {
     op.get(key).and_then(Value::as_u64).map(|n| n as usize).ok_or_else(|| format!("{key}: missing"))
+}
+
+/// A cell's or a column's alignment: "left" (unless given), "center" or
+/// "right"
+fn alignment(op: &Value) -> Result<CellAlignment, String> {
+    match text(op, "alignment")? {
+        "" | "left" => Ok(CellAlignment::Left),
+        "center" => Ok(CellAlignment::Center),
+        "right" => Ok(CellAlignment::Right),
+        _ => Err("alignment: left, center or right".into()),
+    }
 }
 
 /// The alt description of a figure, which it needs: every PDF of the
@@ -250,6 +262,7 @@ impl Session {
             "barcode" => self.barcode(op),
             "path" => self.path(op),
             "svg" => self.svg(op),
+            "table" => self.table(op),
             "rect" => {
                 let page = self.page_of(op)?;
                 let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
@@ -465,6 +478,149 @@ impl Session {
         let (x, y, w, h) = (svg.x, svg.y, svg.get_width(), svg.get_height());
         draw_svg_on(&mut self.pdf.page(page), &svg, &alt, &language, font, bold)?;
         Ok(json!({"x": f(x + w), "y": f(y + h)}))
+    }
+
+    /// A table of cells, as Java's Table: rows of cells, each {text, font,
+    /// size, color, backgroundColor, alignment, borders: [[side, visible],
+    /// ...] in order, padding: {top, bottom, left, right}, fallbackFont};
+    /// the first row the header, the last footerRows the footer; steps, the
+    /// table's setters in the order they were called; x and y, the top of
+    /// the rows on the pages after the first, firstPageTopMargin theirs on
+    /// the first, and bottomMargin. Drawn from the page given, the last
+    /// added, onto as many new pages of pageWidth by pageHeight (the page's
+    /// size) as it takes, each with the header again. Returns the pages,
+    /// the page given first, and the right and the bottom of the table
+    fn table(&mut self, op: &Value) -> Result<Value, String> {
+        let page = self.page_of(op)?;
+        if page + 1 != self.pdf.pages.len() {
+            return Err(crate::page::PAGE_WRITTEN.into());
+        }
+        let bad_rows = || "rows: an array of rows, each an array of cells".to_string();
+        let mut rows = Vec::new();
+        for row in op.get("rows").and_then(Value::as_array).ok_or_else(bad_rows)? {
+            let mut cells = Vec::new();
+            for c in row.as_array().ok_or_else(bad_rows)? {
+                cells.push(self.cell(c)?);
+            }
+            rows.push(cells);
+        }
+        let footer_rows = num(op, "footerRows", 0.0)?;
+        if footer_rows < 0.0 || footer_rows.fract() != 0.0 || footer_rows as usize >= rows.len().max(1) {
+            return Err("footerRows: a number of rows after the header".into());
+        }
+        let n = rows.len();
+        for row in rows.iter_mut().skip(n - footer_rows as usize) {
+            for cell in row {
+                cell.properties |= FOOTER;
+            }
+        }
+        let mut table = Table::new(rows);
+        for step in op.get("steps").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
+            self.table_step(&mut table, step)?;
+        }
+        let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+        table.set_location(x, y);
+        table.set_first_page_top_margin(num(op, "firstPageTopMargin", 0.0)?);
+        table.set_bottom_margin(num(op, "bottomMargin", 0.0)?);
+        let (w, h) = (self.pdf.pages[page].width, self.pdf.pages[page].height);
+        let size = (num(op, "pageWidth", w)?, num(op, "pageHeight", h)?);
+        // The page given drawn on detached, with the pages after it, and
+        // added back: its number, the id the table draws it with, is the
+        // one it had (table.rs, detached)
+        let first = self.pdf.pages.pop().expect("the page given");
+        let mut pages = vec![first];
+        let drawn = table.draw_on_pages_from(&mut self.pdf, &mut pages, 0, size);
+        let mut pages = pages.into_iter();
+        self.pdf.pages.extend(pages.next());
+        let mut ids = vec![page];
+        for p in pages {
+            ids.push(self.pdf.add_page(p));
+        }
+        let end = drawn?;
+        Ok(json!({"pages": ids, "x": f(f(x) + table.get_width()), "y": end}))
+    }
+
+    fn cell(&self, c: &Value) -> Result<Cell, String> {
+        let font = self.font_of(c)?;
+        let runes: Vec<u32> = text(c, "text")?.chars().map(|c| c as u32).collect();
+        let mut cell = Cell::new(font, num(c, "size", 12.0)?, runes);
+        cell.line_breaks = true;
+        if c.get("fallbackFont").is_some_and(|v| !v.is_null()) {
+            cell.fallback_font = self.font_of(&json!({"font": c["fallbackFont"]}))?;
+        }
+        cell.set_text_color(color(c, "color", 0)?);
+        cell.set_background_color(color(c, "backgroundColor", TRANSPARENT)?);
+        cell.alignment = alignment(c)?;
+        for border in c.get("borders").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
+            let bad = || "borders: [side, visible], side top, bottom, left, right or all".to_string();
+            let side = match border.get(0).and_then(Value::as_str) {
+                Some("top") => TOP,
+                Some("bottom") => BOTTOM,
+                Some("left") => LEFT,
+                Some("right") => RIGHT,
+                Some("all") => ALL,
+                _ => return Err(bad()),
+            };
+            cell.set_border(side, border.get(1).and_then(Value::as_bool).ok_or_else(bad)?);
+        }
+        if let Some(padding) = c.get("padding").filter(|v| !v.is_null()) {
+            for (key, side) in
+                [("top", Side::Top), ("bottom", Side::Bottom), ("left", Side::Left), ("right", Side::Right)]
+            {
+                if padding.get(key).is_some() {
+                    cell.set_padding(side, num(padding, key, 0.0)?);
+                }
+            }
+        }
+        Ok(cell)
+    }
+
+    /// A setter of Java's Table: [name, its arguments...]
+    fn table_step(&mut self, table: &mut Table, step: &Value) -> Result<(), String> {
+        let a = step.as_array().filter(|a| !a.is_empty()).ok_or("steps: [name, arguments...], each")?;
+        let name = a[0].as_str().unwrap_or("");
+        let number = |i: usize| -> Result<f64, String> {
+            a.get(i).and_then(Value::as_f64).filter(|n| n.is_finite()).ok_or_else(|| format!("{name}: a number"))
+        };
+        let column = |i: usize| -> Result<usize, String> {
+            a.get(i).and_then(Value::as_u64).map(|n| n as usize).ok_or_else(|| format!("{name}: a column, from 0"))
+        };
+        match name {
+            "autoAdjustColumnWidths" => table.auto_adjust_column_widths(&self.pdf.fonts),
+            "fitToWidth" => table.fit_to_width(number(1)?),
+            "setWidth" => table.set_width(number(1)?)?,
+            "setColumnWidth" => table.set_column_width(column(1)?, number(2)?),
+            "setColumnWidthsInPercent" => {
+                let percents = a[1..].iter().map(|v| v.as_f64().filter(|n| n.is_finite() && *n >= 0.0));
+                let percents: Option<Vec<f64>> = percents.collect();
+                table.set_column_widths_in_percent(&percents.ok_or("setColumnWidthsInPercent: numbers")?);
+            }
+            "rightAlignNumbers" => table.right_align_numbers(),
+            "setTextAlignmentInColumn" => {
+                let a = alignment(&json!({"alignment": a.get(2)}))?;
+                table.set_text_alignment_in_column(column(1)?, a);
+            }
+            "setCellBorders" => {
+                table.set_cell_borders(a.get(1).and_then(Value::as_bool).ok_or("setCellBorders: true or false")?)
+            }
+            "setCellBorderColor" => table.set_cell_border_color(color(&json!({"color": a.get(1)}), "color", 0)?),
+            "setHeaderRowStyle" => {
+                let font = self.font_of(&json!({"font": a.get(1)}))?;
+                let text_color = color(&json!({"c": a.get(2)}), "c", 0)?;
+                let background = color(&json!({"c": a.get(3)}), "c", TRANSPARENT)?;
+                // The header's size the font's in JavaScript, which the
+                // engine's font takes for the call: its size is put back
+                let size = number(4)?;
+                if size <= 0.0 {
+                    return Err("setHeaderRowStyle: a font of a size".into());
+                }
+                let before = std::mem::replace(&mut self.pdf.fonts[font].size, size);
+                table.set_header_row_style(&self.pdf.fonts, font, text_color, background);
+                self.pdf.fonts[font].size = before;
+            }
+            _ => return Err(format!("steps: no setter {name:?}")),
+        }
+        Ok(())
     }
 
     fn text_line(&mut self, op: &Value) -> Result<Value, String> {

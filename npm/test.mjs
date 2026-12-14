@@ -873,6 +873,55 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
             : fail(name, "not the native engine's PDF");
         verapdf(name, file);
     }
+    {
+        // A table, as examples/table_draw.rs draws it with the engine's
+        // Table: the same PDF, over the pages it takes, a line under it
+        const name = "draw: a Table";
+        const { Table, Cell } = draw;
+        const words = ["Bolts", "Washers, steel", "Hinges", "Brackets, angled", "Screws, wood", "Rivets"];
+        const money = (cents) => `${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
+        const rows = [["Item", "Description", "Quantity", "Price"]];
+        let total = 0;
+        for (let i = 0; i < 90; i++) {
+            const [quantity, cents] = [((i * 7) % 13) + 1, (((i * 37) % 900) + 100) * 10 + (i % 10)];
+            total += quantity * cents;
+            const description = i === 4
+                ? "Brackets, angled, galvanized, for shelves and frames, in boxes of fifty"
+                : words[i % words.length];
+            rows.push([`Item ${i + 1}`, description, String(quantity), money(cents)]);
+        }
+        rows.push(["Total", "", "", money(total)]);
+        const doc = await PDF.create({ title: "Items" });
+        const regular = new Font(doc, "Plex Sans", { size: 9 });
+        const semibold = new Font(doc, "Plex Sans", { weight: 600, size: 9 });
+        const page = new Page(doc, Letter.PORTRAIT);
+        new TextLine(semibold, "Items").setStructureType("H1").setFontSize(16).setLocation(50, 60).drawOn(page);
+        const last = rows.length - 1;
+        const data = rows.map((row, r) => row.map((text) => {
+            const cell = new Cell(r === last ? semibold : regular, text);
+            return r > 0 && r % 2 === 0 ? cell.setBackgroundColor(0xf0f0f0) : cell;
+        }));
+        const table = new Table().setTableData(data).setNumberOfFooterRows(1)
+            .setHeaderRowStyle(semibold, "white", "navy").autoAdjustColumnWidths().setColumnWidth(1, 200)
+            .rightAlignNumbers().setCellBorderColor(0xc0c0c0).setLocation(50, 50).setFirstPageTopMargin(90)
+            .setBottomMargin(50);
+        const [, endY] = table.drawOn(page);
+        const pages = table.getPages();
+        pages.length === 3 && pages[0] === page
+            ? pass(`${name}: its 3 pages, the first the page given`)
+            : fail(`${name}: its pages`, `${pages.length}`);
+        new TextLine(regular, "Prices in dollars, before tax.").setLocation(50, endY + 20).drawOn(pages.at(-1));
+        const file = path.join(work, "table.pdf");
+        fs.writeFileSync(file, doc.complete());
+        const native = path.join(work, "table-native.pdf");
+        execFileSync("cargo", ["run", "-q", "--release", "--example", "table_draw", native], {
+            cwd: path.join(here, ".."),
+        });
+        same(fs.readFileSync(file)) === same(fs.readFileSync(native))
+            ? pass(`${name}: the native engine's PDF`)
+            : fail(name, "not the native engine's PDF");
+        verapdf(name, file);
+    }
     const qp = await PDF.create({ title: "t" });
     const line = () => new draw.Path().add(new draw.Point(0, 0)).add(new draw.Point(9, 9));
     refusedDraw("a dash pattern that is not one", () => {
@@ -893,6 +942,15 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     refusedDraw("an SVG scaled by nothing", () => {
         new draw.SVGImage(qp, tiny).scaleBy(0).setAltDescription("x").drawOn(new Page(qp));
     }, "scale: more than 0");
+    refusedDraw("a table on a page already written", () => {
+        const before = new Page(qp);
+        new Page(qp);
+        new draw.Table().setTableData([[new draw.Cell(new Font(qp, "Plex Sans"), "a")]]).drawOn(before);
+    }, "The page was already written");
+    refusedDraw("a table's footer rows that are not there", () => {
+        const c = new draw.Cell(new Font(qp, "Plex Sans"), "a");
+        new draw.Table().setTableData([[c]]).setNumberOfFooterRows(2).drawOn(new Page(qp));
+    }, "footerRows: a number of rows after the header");
     refusedDraw("a cap style that is not one", () => {
         line().setLineCapStyle("flat").drawOn(new Page(qp));
     }, "lineCapStyle: butt, round or square");

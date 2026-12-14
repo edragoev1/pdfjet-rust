@@ -350,6 +350,77 @@ export declare class SVGImage {
     drawOn(page: Page): XY;
 }
 
+/** The sides of a Cell's border */
+export declare const Border: {
+    readonly TOP: "top"; readonly BOTTOM: "bottom"; readonly LEFT: "left"; readonly RIGHT: "right"; readonly ALL: "all";
+};
+export type BorderValue = "top" | "bottom" | "left" | "right" | "all";
+
+/** A cell of a Table, as Java's: new Cell(font, text), its text wrapped to its column, broken at its line feeds */
+export declare class Cell {
+    constructor(font: Font, text?: string);
+    setFont(font: Font): this;
+    /** The font of the characters its font does not have */
+    setFallbackFont(font: Font): this;
+    setText(text: string): this;
+    getText(): string;
+    /** The size of its text: its font's unless set */
+    setFontSize(size: number): this;
+    /** All four sides' padding: 2 unless set */
+    setPadding(padding: number): this;
+    setTopPadding(padding: number): this;
+    setBottomPadding(padding: number): this;
+    setLeftPadding(padding: number): this;
+    setRightPadding(padding: number): this;
+    setTextColor(color: ColorValue): this;
+    setBackgroundColor(color: ColorValue): this;
+    /** A side of its border, Border.TOP and so on, shown or not */
+    setBorder(border: BorderValue, visible: boolean): this;
+    /** All of its border shown or not */
+    setBorders(borders: boolean): this;
+    setTextAlignment(alignment: AlignmentValue): this;
+}
+
+/**
+ * A table of cells, as Java's Table: setTableData(rows), its first row the header, drawn again at the top of each
+ * page it takes. The setters of its columns act in the order they are called, after setTableData, as Java's
+ */
+export declare class Table {
+    /** Its rows, each an array of Cells, the first the header */
+    setTableData(rows: readonly (readonly Cell[])[]): this;
+    /** The last rows, its totals, drawn after the others as its footer */
+    setNumberOfFooterRows(count: number): this;
+    /** Its top left corner, its top on the pages after the first too */
+    setLocation(x: number, y: number): this;
+    /** The top of its rows on the page it starts on, where it is not its location's */
+    setFirstPageTopMargin(margin: number): this;
+    setBottomMargin(margin: number): this;
+    /** Each column as wide as its widest text */
+    autoAdjustColumnWidths(): this;
+    /** Its columns made narrower, in proportion, to fit the width, if they are wider */
+    fitToWidth(width: number): this;
+    /** Its columns made the width, in proportion */
+    setWidth(width: number): this;
+    setColumnWidth(column: number, width: number): this;
+    setColumnWidthsInPercent(...percents: number[]): this;
+    /** The columns of numbers aligned to the right */
+    rightAlignNumbers(): this;
+    /** A column's alignment, the first column 0 */
+    setTextAlignmentInColumn(column: number, alignment: AlignmentValue): this;
+    /** The borders of all of its cells shown or not */
+    setCellBorders(borders: boolean): this;
+    setCellBorderColor(color: ColorValue): this;
+    /** Its header row in the font and the colors */
+    setHeaderRowStyle(font: Font, textColor: ColorValue, backgroundColor: ColorValue): this;
+    /**
+     * Drawn from the page, the last one added, onto as many new pages of the size (the page's unless given) as it
+     * takes: its right and its bottom, [x, y], on the last of getPages()
+     */
+    drawOn(page: Page, pageSize?: PageSize | null): XY;
+    /** The pages it was drawn on, the first the page drawOn was given */
+    getPages(): Page[];
+}
+
 /**
  * A table of any number of rows, drawn a row at a time on as many pages as it takes, its header at the top of
  * each. Fields too long for their columns wrap. As Java's BigTable:
