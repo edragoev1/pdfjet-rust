@@ -66,6 +66,18 @@ fn index(op: &Value, key: &str) -> Result<usize, String> {
     op.get(key).and_then(Value::as_u64).map(|n| n as usize).ok_or_else(|| format!("{key}: missing"))
 }
 
+/// The alt description of a figure, which it needs: every PDF of the
+/// drawing API is PDF/UA, whose figures say what they show (13 December
+/// 2026: an Image or an SVGImage without one was a Figure of no
+/// description, which veraPDF fails, and Java draws)
+fn needs_alt<'a>(op: &'a Value, what: &str) -> Result<&'a str, String> {
+    let alt = text(op, "altDescription")?;
+    if alt.trim().is_empty() {
+        return Err(format!("altDescription: {what} needs one, what it shows, for a screen reader"));
+    }
+    Ok(alt)
+}
+
 /// A color: 0xRRGGBB as a number, "#rrggbb", a name such as "blue", or
 /// -1 or "none" for none
 fn color(op: &Value, key: &str, default: i64) -> Result<i64, String> {
@@ -268,6 +280,7 @@ impl Session {
             }
             "image" => {
                 let page = self.page_of(op)?;
+                let alt = needs_alt(op, "an image")?;
                 let id = index(op, "image")?;
                 let image = self.images.get_mut(id).ok_or("image: not an image of this PDF")?;
                 let (w, h) = (num(op, "width", 0.0)?, num(op, "height", 0.0)?);
@@ -276,7 +289,7 @@ impl Session {
                 }
                 let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
                 image.set_location(x, y);
-                image.set_alt_description(text(op, "altDescription")?);
+                image.set_alt_description(alt);
                 let (iw, ih) = (image.width(), image.height());
                 image.draw_on(&mut self.pdf.page(page));
                 Ok(json!({"x": f(x + iw), "y": f(y + ih)}))
@@ -298,10 +311,7 @@ impl Session {
         if content.is_empty() {
             return Err("text: a barcode needs its text".into());
         }
-        let alt = text(op, "altDescription")?;
-        if alt.trim().is_empty() {
-            return Err("altDescription: a barcode needs one, what it holds, for a screen reader".into());
-        }
+        let alt = needs_alt(op, "a barcode")?;
         let kind = match text(op, "type")? {
             "qr" => None,
             "ean13" => Some(Kind::Ean13),
@@ -425,6 +435,7 @@ impl Session {
         if scale <= 0.0 {
             return Err("scale: more than 0".into());
         }
+        let alt = needs_alt(op, "an SVG")?.to_string();
         let read = self.svgs.get(id).ok_or("svg: not an SVG of this PDF")?;
         let mut svg = read.deep_clone();
         if scale != 1.0 {
@@ -452,7 +463,7 @@ impl Session {
             language => language.to_string(),
         };
         let (x, y, w, h) = (svg.x, svg.y, svg.get_width(), svg.get_height());
-        draw_svg_on(&mut self.pdf.page(page), &svg, text(op, "altDescription")?, &language, font, bold)?;
+        draw_svg_on(&mut self.pdf.page(page), &svg, &alt, &language, font, bold)?;
         Ok(json!({"x": f(x + w), "y": f(y + h)}))
     }
 

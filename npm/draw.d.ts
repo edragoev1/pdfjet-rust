@@ -227,7 +227,7 @@ export declare class Image {
     setSize(width: number, height: number): this;
     getWidth(): number;
     getHeight(): number;
-    /** What it shows, for screen readers: PDF/UA needs it */
+    /** What it shows, for screen readers: it needs one, as PDF/UA does */
     setAltDescription(text: string): this;
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page: Page): XY;
@@ -338,7 +338,7 @@ export declare class SVGImage {
     scaleBy(factor: number): this;
     getWidth(): number;
     getHeight(): number;
-    /** What it shows, for screen readers: PDF/UA needs it */
+    /** What it shows, for screen readers: it needs one, as PDF/UA does */
     setAltDescription(text: string): this;
     /** The language whose choices of its switch elements are drawn: the PDF's unless set */
     setLanguage(language: string): this;

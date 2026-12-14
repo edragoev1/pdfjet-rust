@@ -647,7 +647,7 @@ export class Image {
     getHeight() {
         return this.#height;
     }
-    /** What it shows, for screen readers: PDF/UA needs it */
+    /** What it shows, for screen readers: it needs one, as PDF/UA does */
     setAltDescription(text) {
         this.#o.altDescription = text;
         return this;
@@ -883,7 +883,7 @@ export class SVGImage {
     getHeight() {
         return Math.fround(this.#height * Math.fround(this.#o.scale));
     }
-    /** What it shows, for screen readers: PDF/UA needs it */
+    /** What it shows, for screen readers: it needs one, as PDF/UA does */
     setAltDescription(text) {
         this.#o.altDescription = text;
         return this;

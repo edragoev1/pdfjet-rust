@@ -655,7 +655,7 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     new Line(40, 90, 400, 90).setColor("navy").setWidth(1).drawOn(p);
     const png = new Image(other, fs.readFileSync(path.join(here, "../tests/testdata/images/plain-oddg5x7.png")));
     png.setAltDescription("A test pattern").setLocation(40, 100).scaleBy(4).drawOn(p);
-    png.setLocation(100, 100).drawOn(p);
+    png.setLocation(100, 100).setAltDescription("The test pattern again").drawOn(p);
     new Rect(40, 200, 100, 50).setFillColor(Color.lightgray).setCornerRadius(8).drawOn(p);
     const lines = path.join(work, "lines.pdf");
     const bytes = other.complete();
@@ -882,9 +882,16 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         line().add(new draw.Point(5, 5, draw.Point.CONTROL_POINT_V)).drawOn(new Page(qp));
     }, "cannot end on a control point");
     refusedDraw("an SVG that is not one", () => new draw.SVGImage(qp, "<svg><g></svg>"), "parsing SVG: The element g");
+    const tiny = '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>';
+    refusedDraw("an SVG without its alt description", () => {
+        new draw.SVGImage(qp, tiny).drawOn(new Page(qp));
+    }, "altDescription: an SVG needs one");
+    refusedDraw("an image without its alt description", () => {
+        const bytes = fs.readFileSync(path.join(here, "../tests/testdata/images/plain-oddg5x7.png"));
+        new Image(qp, bytes).setAltDescription(" ").drawOn(new Page(qp));
+    }, "altDescription: an image needs one");
     refusedDraw("an SVG scaled by nothing", () => {
-        new draw.SVGImage(qp, '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>').scaleBy(0)
-            .drawOn(new Page(qp));
+        new draw.SVGImage(qp, tiny).scaleBy(0).setAltDescription("x").drawOn(new Page(qp));
     }, "scale: more than 0");
     refusedDraw("a cap style that is not one", () => {
         line().setLineCapStyle("flat").drawOn(new Page(qp));
@@ -892,7 +899,7 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     const bars = (type, text) => new draw.Barcode(type, text).setAltDescription("a code");
     refusedDraw("a barcode without its alt description", () => {
         new draw.Barcode(draw.Barcode.CODE_128, "x").drawOn(new Page(qb));
-    }, "a barcode needs one");
+    }, "a barcode needs one, what it shows");
     refusedDraw("an EAN-13 of a wrong check digit", () => {
         bars(draw.Barcode.EAN_13, "0123456789019").drawOn(new Page(qb));
     }, "the check digit of 0123456789019 is 2");
