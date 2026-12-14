@@ -45,7 +45,8 @@ const names = [];
 for (const { file, blocks } of docs) {
     for (const [i, block] of blocks.entries()) {
         const name = `${file.replace(".", "-")}-${i + 1}.ts`;
-        const whole = /^import .* from "@pdfjet\/core";$/m.test(block);
+        // A whole program imports the package or its classes, @pdfjet/core/draw
+        const whole = /^import .* from "@pdfjet\/core(\/draw)?";$/m.test(block);
         fs.writeFileSync(path.join(typed, name), (whole ? "" : given) + block);
         names.push(name);
     }

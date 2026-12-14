@@ -58,6 +58,23 @@ export declare class PDF implements Disposable {
     static create(options: PDFOptions): Promise<PDF>;
     /** The PDF's bytes; the PDF is let go */
     complete(): Uint8Array;
+    /**
+     * A PDF made of the pages of existing PDFs, and new pages between them:
+     * pdf.read(bytes), then pdf.merge(document) or pdf.mergeExcept(document, 2)
+     * for its pages, each a Page to draw on. A PDF 1.7, not PDF/UA or PDF/A.
+     */
+    static edit(): Promise<PDF>;
+    /** A PDF to take pages of, as Java's pdf.read: pass it to merge or mergeExcept */
+    read(bytes: Uint8Array | ArrayBuffer): ReadPDF;
+    /** The pages of a PDF read, after the pages before: all of them, or those numbered, from 1, in that order */
+    merge(document: ReadPDF, ...pageNumbers: number[]): Page[];
+    /** The pages of a PDF read but those numbered, from 1: how pages are deleted */
+    mergeExcept(document: ReadPDF, ...pageNumbers: number[]): Page[];
+    /** Of a PDF made with PDF.edit(): the title of the first PDF merged is kept unless set */
+    setTitle(title: string): this;
+    setAuthor(author: string): this;
+    setSubject(subject: string): this;
+    setKeywords(keywords: string): this;
     /** The PDF let go without its bytes */
     close(): void;
     [Symbol.dispose](): void;
@@ -94,9 +111,19 @@ export declare class Font {
     getBodyHeight(size?: number): number;
 }
 
+/** A PDF read by pdf.read(bytes), whose pages merge takes */
+export interface ReadPDF {
+    readonly doc: number;
+    readonly pageCount: number;
+}
+
 /** A page of the PDF, Letter.PORTRAIT unless another size is given */
 export declare class Page {
     constructor(pdf: PDF, pageSize?: PageSize);
+    /** How far a page of a PDF made with PDF.edit() is turned clockwise: 0, 90, 180 or 270 */
+    getRotation(): number;
+    /** Turns a page of a PDF made with PDF.edit() clockwise: page.setRotation(page.getRotation() + 90) */
+    setRotation(degrees: number): this;
     getWidth(): number;
     getHeight(): number;
 }

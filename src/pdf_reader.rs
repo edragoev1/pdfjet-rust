@@ -25,7 +25,8 @@ use std::rc::Rc;
 
 use crate::pdf_obj::{
     DecodeBudget, MAX_DECODED_TOTAL, Objects, PdfObj, ReadError, contains, endobj_after, endstream_after, endstream_of,
-    index_of, index_of_bytes, is, is_integer, is_object_start, starts_with_at, to_integer, white_space,
+    index_of, index_of_bytes, is, is_integer, is_object_reference, is_object_start, starts_with_at, to_integer,
+    white_space,
 };
 
 #[cfg(feature = "encryption")]
@@ -139,7 +140,39 @@ enum Slot {
     Stream(PdfObj),
 }
 
+/// A PDF read for editing (editor.rs): its objects, as read_pdf returns
+/// them, and the numbers of the catalog and the information dictionary
+/// that its trailer names, 0 for none
+pub(crate) struct ReadDocument {
+    pub(crate) objects: Vec<PdfObj>,
+    pub(crate) root: i64,
+    pub(crate) info: i64,
+}
+
+/// read_pdf of a PDF to edit, the password of an encrypted one given ("" for
+/// none: an encrypted PDF needs the feature "encryption")
+pub(crate) fn read_document(buf: Vec<u8>, password: &str) -> Result<ReadDocument, String> {
+    read_with_trailer(&Rc::new(buf), password)
+        .map(|(objects, root, info)| ReadDocument { objects, root, info })
+        .map_err(|e| e.to_string())
+}
+
+/// The number of the object that the entry of the trailer names, or 0
+fn trailer_entry(trailer: &Option<Vec<Vec<u8>>>, key: &str) -> i64 {
+    let Some(trailer) = trailer else { return 0 };
+    let Some(open) = trailer.iter().position(|t| is(t, "<<")) else { return 0 };
+    let tokens = &trailer[open..];
+    match crate::pdf_obj::dict_entry_index(tokens, key) {
+        Some(i) if is_object_reference(tokens, i + 1) => to_integer(&tokens[i + 1]),
+        _ => 0,
+    }
+}
+
 fn read(pdf: &Rc<Vec<u8>>, password: &str) -> Result<Vec<PdfObj>, ReadError> {
+    read_with_trailer(pdf, password).map(|(objects, _, _)| objects)
+}
+
+fn read_with_trailer(pdf: &Rc<Vec<u8>>, password: &str) -> Result<(Vec<PdfObj>, i64, i64), ReadError> {
     let buf: &[u8] = pdf;
     let mut objects1: Vec<PdfObj> = Vec::new();
     let mut budget = DecodeBudget::new(buf.len()); // For all the streams of this PDF together
@@ -157,6 +190,7 @@ fn read(pdf: &Rc<Vec<u8>>, password: &str) -> Result<Vec<PdfObj>, ReadError> {
     } else {
         trailer
     };
+    let (root, info) = (trailer_entry(&trailer, "/Root"), trailer_entry(&trailer, "/Info"));
     let dec: Option<Decryptor> = match &trailer {
         Some(trailer) => get_decryptor(trailer, &objects1, password).map_err(ReadError::Message)?,
         None => None,
@@ -302,7 +336,7 @@ fn read(pdf: &Rc<Vec<u8>>, password: &str) -> Result<Vec<PdfObj>, ReadError> {
             stream.refs = r;
         }
     }
-    Ok(sorted)
+    Ok((sorted, root, info))
 }
 
 /// The objects as they are returned, the object numbered n at n - 1

@@ -39,6 +39,7 @@ mod decryptor;
 pub mod draw;
 pub mod draw_api;
 pub mod draw_text;
+pub mod editor;
 #[cfg(feature = "encryption")]
 pub mod encryption;
 pub mod fastfloat;

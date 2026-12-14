@@ -4,7 +4,9 @@
 // the WebAssembly module (draw_api.rs), which draws it as a Rust program
 // would. Coordinates are points from the top left of the page, as Java's.
 
-import { PdfjetError, drawCall, drawClose, drawComplete, drawFont, drawImage, drawNew, drawSvg } from "./core.js";
+import {
+    PdfjetError, drawCall, drawClose, drawComplete, drawFont, drawImage, drawNew, drawRead, drawSvg,
+} from "./core.js";
 
 export { PdfjetError };
 
@@ -243,6 +245,57 @@ export class PDF {
         return new PDF(creating, options);
     }
 
+    /**
+     * A PDF made of the pages of existing PDFs, and new pages between them:
+     * pdf.read(bytes), then pdf.merge(document) or pdf.mergeExcept(document, 2)
+     * for its pages, each a Page to draw on. A PDF 1.7, not PDF/UA or PDF/A.
+     */
+    static async edit() {
+        await load();
+        return new PDF(creating, { edit: true });
+    }
+
+    /** A PDF to take pages of, as Java's pdf.read: an object to pass to merge */
+    read(bytes) {
+        const { doc, pages } = drawRead(handleOf(this), bytes);
+        return Object.freeze({ doc, pageCount: pages });
+    }
+
+    #pages(op) {
+        return call(this, op).pages.map(
+            ({ page, width, height }) => new Page(this, [width, height], pageOf, page),
+        );
+    }
+
+    /** The pages of a PDF read, after the pages before: all of them, or those numbered, from 1, in that order */
+    merge(document, ...pageNumbers) {
+        const numbers = pageNumbers.length > 0 ? pageNumbers : undefined;
+        return this.#pages({ op: "pages", doc: document.doc, numbers });
+    }
+
+    /** The pages of a PDF read but those numbered, from 1: how pages are deleted */
+    mergeExcept(document, ...pageNumbers) {
+        return this.#pages({ op: "pages", doc: document.doc, except: pageNumbers });
+    }
+
+    /** The title of a PDF made with PDF.edit(), which keeps the title of the first PDF merged unless set */
+    setTitle(title) {
+        call(this, { op: "info", title });
+        return this;
+    }
+    setAuthor(author) {
+        call(this, { op: "info", author });
+        return this;
+    }
+    setSubject(subject) {
+        call(this, { op: "info", subject });
+        return this;
+    }
+    setKeywords(keywords) {
+        call(this, { op: "info", keywords });
+        return this;
+    }
+
     /** The PDF's bytes; the PDF is let go */
     complete() {
         const handle = handleOf(this);
@@ -359,6 +412,15 @@ export class Page {
     }
     getHeight() {
         return this.#height;
+    }
+    /** How far a page of a PDF made with PDF.edit() is turned clockwise: 0, 90, 180 or 270 */
+    getRotation() {
+        return call(this.#pdf, { op: "rotation", page: this.#id }).rotation;
+    }
+    /** Turns a page of a PDF made with PDF.edit() clockwise: page.setRotation(page.getRotation() + 90) */
+    setRotation(degrees) {
+        call(this.#pdf, { op: "rotation", page: this.#id, degrees });
+        return this;
     }
 }
 

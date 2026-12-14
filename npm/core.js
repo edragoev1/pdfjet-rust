@@ -856,6 +856,18 @@ export function drawSvg([module, n], svg) {
     });
 }
 
+export function drawRead([module, n], pdf) {
+    const bytes = bytesOf(pdf, "pdf.read(bytes)");
+    return inModule(module, () => {
+        const p = put(bytes);
+        try {
+            return answerOf(module.draw_read(n, p, bytes.length));
+        } finally {
+            module.dealloc(p, bytes.length);
+        }
+    });
+}
+
 export function drawComplete(owner, [module, n]) {
     return inModule(module, () => {
         releaseDraws.unregister(owner);

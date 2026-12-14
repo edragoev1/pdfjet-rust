@@ -1054,6 +1054,62 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     }
 }
 
+// Editing PDFs, PDF.edit(): the pages of a PDF read left out, reordered,
+// turned and drawn on, a new page between them, and the title kept
+{
+    const { PDF, Font, Page, TextLine, Letter, BigTable } = await import("./draw.js");
+    const source = await PDF.create({ title: "Three pages" });
+    const font = new Font(source, "Plex Sans", { size: 20 });
+    for (const text of ["One", "Two", "Three"]) {
+        new TextLine(font, text).setLocation(50, 100).drawOn(new Page(source, Letter.PORTRAIT));
+    }
+    const bytes = source.complete();
+
+    const pdf = await PDF.edit();
+    const doc = pdf.read(bytes);
+    const stamp = new Font(pdf, "Plex Sans", { weight: 700, size: 30 });
+    const [three, one] = pdf.merge(doc, 3, 1);
+    new TextLine(stamp, "PAID").setLocation(300, 100).drawOn(three);
+    new TextLine(stamp, "Inserted").setLocation(50, 100).drawOn(new Page(pdf, Letter.PORTRAIT));
+    pdf.mergeExcept(doc, 1, 3);
+    one.setRotation(one.getRotation() + 90);
+    one.setRotation(45); // Ignored
+    pdf.setAuthor("Reviewer");
+    const rotation = one.getRotation();
+    const file = path.join(work, "edited.pdf");
+    fs.writeFileSync(file, pdf.complete());
+    const pages = execFileSync("pdftotext", ["-layout", file, "-"], { encoding: "utf8" })
+        .split("\f")
+        .slice(0, 4)
+        .map((p) => p.replace(/\s+/g, " ").trim());
+    const info = execFileSync("pdfinfo", [file], { encoding: "utf8" });
+    const expected = ["Three PAID", "One", "Inserted", "Two"];
+    isDeepStrictEqual(pages, expected) && rotation === 90 && /Title:\s+Three pages/.test(info)
+            && /Author:\s+Reviewer/.test(info) && /Page rot:\s+0/.test(info)
+        ? pass("edit: pages reordered, deleted, inserted, turned and stamped, the title kept")
+        : fail("edit", `${JSON.stringify(pages)}, rotation ${rotation}\n${info}`);
+
+    const refused = (name, fn, words) => {
+        try {
+            fn();
+            fail(`edit refuses ${name}`, "not refused");
+        } catch (e) {
+            String(e.message).includes(words) ? pass(`edit refuses ${name}`) : fail(`edit refuses ${name}`, e.message);
+        }
+    };
+    const other = await PDF.edit();
+    const read = other.read(bytes);
+    refused("a page the PDF does not have", () => other.mergeExcept(read, 4), "no page 4");
+    refused("a page listed twice", () => other.merge(read, 1, 1), "listed twice");
+    refused("a PDF that is not one", () => other.read(new Uint8Array([1, 2, 3])), "");
+    const plex = new Font(other, "Plex Sans");
+    refused("a BigTable", () => new BigTable(other, plex, plex).setTableData(["a"], [["1"]]).complete(), "BigTable");
+    other.close();
+    const made = await PDF.create({ title: "t" });
+    refused("read by a PDF made with create", () => made.read(bytes), "PDF.edit()");
+    made.close();
+}
+
 fs.rmSync(work, { recursive: true });
 console.log(failed === 0 ? "All pass." : `${failed} failed.`);
 process.exit(failed === 0 ? 0 : 1);

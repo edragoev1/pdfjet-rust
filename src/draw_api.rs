@@ -15,6 +15,7 @@ use crate::barcode::{BAR_HEIGHT, Kind, digits_size, draw_linear, linear, linear_
 use crate::big_table::BigTable;
 use crate::builtin_faces::{NORMAL_WIDTH, face_name};
 use crate::color_names::color_of;
+use crate::editor::Edits;
 use crate::font::{FontId, f};
 use crate::image::Image;
 use crate::page::{BUTT, MITER_JOIN, Point, TRANSPARENT, color_to_rgb};
@@ -34,6 +35,9 @@ pub type FaceLoader = fn(&str) -> Option<Arc<[u8]>>;
 /// A PDF being drawn: its fonts by the face asked for, its pages and images
 pub struct Session {
     pdf: Pdf,
+    /// The PDFs read and the pages written of a PDF that edits others
+    /// (PDF.edit() of JavaScript): its pages are of those, and new ones
+    edits: Option<Edits>,
     faces: FaceLoader,
     built_in: HashMap<String, FontId>,
     images: Vec<Image>,
@@ -124,7 +128,8 @@ fn highlight(op: &Value) -> Result<Option<HashMap<String, i64>>, String> {
 
 impl Session {
     /// A PDF of the options: "compliance" ("PDF_A_3A_UA_1", the default,
-    /// or "PDF_UA_1"), "title", "language" (en-US unless given)
+    /// or "PDF_UA_1"), "title", "language" (en-US unless given); or, with
+    /// "edit" true, a PDF 1.7 of the pages of PDFs read (editor.rs)
     pub fn new(
         options: &Value,
         faces: FaceLoader,
@@ -137,10 +142,11 @@ impl Session {
             other => return Err(format!("compliance: PDF_A_3A_UA_1 or PDF_UA_1, not {other:?}")),
         };
         let mut pdf = Pdf::new(PdfOptions { compliance, create_date, uuid, ..PdfOptions::default() });
+        let edits = if flag(options, "edit")? { Some(Edits::default()) } else { None };
         pdf.set_title(text(options, "title")?);
         let language = text(options, "language")?;
         pdf.set_language(if language.is_empty() { "en-US" } else { language });
-        Ok(Session { pdf, faces, built_in: HashMap::new(), images: Vec::new(), svgs: Vec::new() })
+        Ok(Session { pdf, edits, faces, built_in: HashMap::new(), images: Vec::new(), svgs: Vec::new() })
     }
 
     /// A font of the bytes given, an .otf or a .ttf: its number. Each is a
@@ -233,6 +239,83 @@ impl Session {
         Ok(id)
     }
 
+    /// A PDF read, whose pages a PDF that edits others takes: {"doc": its
+    /// number, "pages": how many it has}
+    pub fn read(&mut self, bytes: Vec<u8>, password: &str) -> Result<Value, String> {
+        let edits = self.edits.as_mut().ok_or("read: a PDF made with PDF.edit() reads PDFs")?;
+        #[cfg(feature = "encryption")]
+        let doc = if password.is_empty() { edits.read(bytes)? } else { edits.read_with_password(bytes, password)? };
+        #[cfg(not(feature = "encryption"))]
+        let doc = if password.is_empty() {
+            edits.read(bytes)?
+        } else {
+            return Err("This module opens no PDF with a password.".into());
+        };
+        Ok(json!({"doc": doc, "pages": edits.page_count(doc)}))
+    }
+
+    /// The calls of a PDF that edits others: "pages" takes pages of a PDF
+    /// read ("doc"; "numbers", or all of them, or all but those of
+    /// "except"), "rotation" turns a page, "info" sets the title, author,
+    /// subject and keywords
+    fn edit(&mut self, op: &Value) -> Result<Value, String> {
+        let edits = self.edits.as_mut().ok_or("a PDF made with PDF.edit() edits PDFs")?;
+        let numbers = |key: &str| -> Result<Option<Vec<usize>>, String> {
+            match op.get(key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .map(|v| v.as_u64().map(|n| n as usize).ok_or_else(|| format!("{key}: page numbers")))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(Some),
+                Some(_) => Err(format!("{key}: page numbers")),
+            }
+        };
+        match text(op, "op")? {
+            "pages" => {
+                let doc = index(op, "doc")?;
+                let pages = match (numbers("numbers")?, numbers("except")?) {
+                    (Some(n), _) => edits.add_pages(&mut self.pdf, doc, &n)?,
+                    (None, Some(e)) => edits.add_pages_except(&mut self.pdf, doc, &e)?,
+                    (None, None) => edits.add_all_pages(&mut self.pdf, doc)?,
+                };
+                let pages: Vec<Value> = pages
+                    .iter()
+                    .map(|&p| {
+                        let page = &self.pdf.pages[p];
+                        json!({"page": p, "width": page.width, "height": page.height, "rotation": edits.rotation(p)})
+                    })
+                    .collect();
+                Ok(json!({"pages": pages}))
+            }
+            "rotation" => {
+                let page = self.page_of(op)?;
+                let edits = self.edits.as_mut().expect("edits");
+                // Without "degrees" it only says how far the page is turned
+                if op.get("degrees").is_some_and(|v| !v.is_null()) {
+                    let degrees = num(op, "degrees", 0.0)?;
+                    if degrees.fract() == 0.0 {
+                        edits.set_rotation(page, degrees as i64);
+                    }
+                }
+                Ok(json!({"rotation": edits.rotation(page)}))
+            }
+            _ => {
+                for key in ["title", "author", "subject", "keywords"] {
+                    if let Some(value) = op.get(key).and_then(Value::as_str) {
+                        match key {
+                            "title" => edits.set_title(value),
+                            "author" => edits.set_author(value),
+                            "subject" => edits.set_subject(value),
+                            _ => edits.set_keywords(value),
+                        }
+                    }
+                }
+                Ok(json!({}))
+            }
+        }
+    }
+
     /// One call: "op" says which, the rest its values; the answer, JSON
     pub fn call(&mut self, op: &Value) -> Result<Value, String> {
         match text(op, "op")? {
@@ -254,11 +337,19 @@ impl Session {
                 }))
             }
             "page" => {
-                let page = self.pdf.new_page(num(op, "width", 612.0)?, num(op, "height", 792.0)?)?;
+                let (width, height) = (num(op, "width", 612.0)?, num(op, "height", 792.0)?);
+                let page = match &mut self.edits {
+                    Some(edits) => edits.new_page(&mut self.pdf, width, height)?,
+                    None => self.pdf.new_page(width, height)?,
+                };
                 Ok(json!({"page": page}))
             }
+            "pages" | "rotation" | "info" => self.edit(op),
             "textLine" => self.text_line(op),
             "textBlock" => self.text_block(op),
+            "bigTable" if self.edits.is_some() => {
+                Err("A BigTable makes pages of its own, which a PDF that edits others cannot take yet.".into())
+            }
             "bigTable" => self.big_table(op),
             "barcode" => self.barcode(op),
             "path" => self.path(op),
@@ -841,6 +932,9 @@ impl Session {
 
     /// The PDF, in its pieces
     pub fn complete(self) -> Result<Pieces, String> {
-        self.pdf.complete()
+        match self.edits {
+            Some(edits) => edits.complete(self.pdf),
+            None => self.pdf.complete(),
+        }
     }
 }

@@ -11,7 +11,7 @@ use crate::strings::trim_space;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-const PRODUCER: &str = "PDFjet 9.2.7";
+pub(crate) const PRODUCER: &str = "PDFjet 9.2.7";
 
 pub type PageId = usize;
 pub type ElemId = usize;
@@ -170,7 +170,7 @@ pub struct Out {
 const PIECE: usize = 256 << 10;
 
 impl Out {
-    fn new() -> Out {
+    pub(crate) fn new() -> Out {
         Out { pieces: Vec::new(), current: Vec::with_capacity(PIECE), done: 0 }
     }
 
@@ -305,6 +305,11 @@ impl Core {
         };
         self.headings_open.push((asked, tagged));
         tagged
+    }
+
+    /// The first mistake recorded, which fails the PDF
+    pub(crate) fn failure(&self) -> Option<&String> {
+        self.failure.as_ref()
     }
 
     pub fn fail(&mut self, message: &str) {
@@ -627,6 +632,12 @@ impl Pdf {
             output_intent_obj_number: 0,
             pages_obj_number: 0,
         }
+    }
+
+    /// The moment the document was made, as a date string of PDF:
+    /// D:20260131120000Z
+    pub(crate) fn date_string(&self) -> String {
+        format!("D:{}", self.create_date.replace(['-', 'T', ':'], ""))
     }
 
     /// The standards the PDF is written to
@@ -980,7 +991,7 @@ impl Pdf {
         c.obj_number()
     }
 
-    fn add_resources_object(&mut self) -> i64 {
+    pub(crate) fn add_resources_object(&mut self) -> i64 {
         let c = &mut self.core;
         c.new_obj();
         c.s("<<\n");
@@ -1312,7 +1323,7 @@ impl Pdf {
         format!("/AF [{}]\n/Names <</EmbeddedFiles <</Names [{names}]>>>>\n", af.join(" "))
     }
 
-    fn trailer_of(&self, info: i64, root: i64) -> Result<String, String> {
+    pub(crate) fn trailer_of(&self, info: i64, root: i64) -> Result<String, String> {
         // 20 bytes a line, made on the stack: a line for every object
         let mut t = String::with_capacity(64 + 20 * self.core.obj_offsets.len() + 160);
         t += &format!("xref\n0 {}\n0000000000 65535 f \n", root + 1);

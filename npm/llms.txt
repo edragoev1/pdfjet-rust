@@ -138,4 +138,5 @@ try {
 ## More
 
 - README.md: Node, Cloudflare Workers, browsers, the document, styles, fonts, right to left
+- Editing existing PDFs (README.md, "Editing PDFs"): `const pdf = await PDF.edit()` from `@pdfjet/core/draw`, `pdf.read(bytes)`, then `pdf.merge(doc)`, `pdf.merge(doc, 3, 1, 2)` or `pdf.mergeExcept(doc, 2)` return the pages to draw on; `page.setRotation(page.getRotation() + 90)`; a PDF 1.7, not PDF/UA
 - pdfjet.schema.json: the JSON Schema of the document; index.d.ts: its TypeScript types

@@ -208,6 +208,38 @@ and in Cloudflare Workers.
 The builder and the JSON document lay the pages out for you; the classes let
 you place each thing yourself. Use whichever suits the document.
 
+## Editing PDFs
+
+`PDF.edit()` makes a PDF of the pages of PDFs you already have: stamp them,
+turn them, leave some out, put them in another order, merge several PDFs
+into one, and add pages of your own between them.
+
+```ts
+import { PDF, Font, Page, TextLine, Letter } from "@pdfjet/core/draw";
+import { readFile, writeFile } from "node:fs/promises";
+
+const pdf = await PDF.edit();
+const invoice = pdf.read(await readFile("invoice.pdf"));
+const stamp = new Font(pdf, "Plex Sans", { weight: 700, size: 36 });
+
+const pages = pdf.mergeExcept(invoice, 2);     // Every page but page 2
+pages[0].setRotation(pages[0].getRotation() + 90);
+new TextLine(stamp, "PAID").setTextColor("red").setLocation(400, 120).drawOn(pages[0]);
+new TextLine(stamp, "Notes").setLocation(50, 80).drawOn(new Page(pdf, Letter.PORTRAIT));
+
+await writeFile("paid.pdf", pdf.complete());
+```
+
+`pdf.merge(document)` takes every page, and `pdf.merge(document, 3, 1, 2)`
+those pages in that order; each returns the pages, to draw on. A
+`new Page(pdf, size)` between two merges is a page between them. What you
+draw goes over the page, and the PDF keeps the title of the first PDF
+merged unless you set one.
+
+The PDF written is PDF 1.7, not PDF/UA or PDF/A: the pages you read were
+not made for them. Their bookmarks, form fields and tags are left out. Text
+already on a page is not changed.
+
 ## Cloudflare Workers
 
 The package has a build for Workers: Wrangler bundles its WebAssembly with

@@ -25,6 +25,14 @@ cd npm && node test.mjs    # the package in Node (needs veraPDF and poppler)
 
 `json-examples/make-pdfs.sh` draws each JSON example beside it.
 
+## Editing PDFs
+
+`editor::PdfEditor` makes a PDF of the pages of PDFs you already have:
+pages stamped, turned, left out, reordered or merged from several PDFs,
+with new pages between them (`examples/edit_pdf.rs`; in JavaScript,
+`PDF.edit()`). The PDF it writes is PDF 1.7, the one kind of PDF here that
+is not PDF/UA or PDF/A: the pages it reads were not made for them.
+
 ## The same bytes as the release
 
 `npm/build.sh` builds `pdfjet.wasm` with the Rust of `rust-toolchain.toml`,
