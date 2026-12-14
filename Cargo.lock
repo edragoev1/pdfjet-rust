@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "pdfjet"
-version = "1.0.9"
+version = "1.0.11"
 dependencies = [
  "aes",
  "flate2",
