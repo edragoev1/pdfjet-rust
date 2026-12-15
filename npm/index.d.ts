@@ -232,7 +232,8 @@ export interface Styles {
 }
 
 export interface Page {
-    size?: "Letter" | "Legal" | "Tabloid" | "A3" | "A4" | "A5";
+    /** A size by its name, or [width, height] in points (72 to the inch), such as [288, 432] for a 4 x 6 inch label. */
+    size?: "Letter" | "Legal" | "Tabloid" | "A3" | "A4" | "A5" | [number, number];
     orientation?: "portrait" | "landscape";
     /** Points: top, right, bottom, left. */
     margins?: [number, number, number, number];

@@ -317,7 +317,8 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   AV and To, as the font's designer set it. Off unless asked for: a report
   or an invoice reads as well without, and is drawn faster.
 - **`page`:** `Letter` (the default), `Legal`, `Tabloid`, `A3`, `A4` or
-  `A5`, `portrait` or `landscape`; margins in points, top, right, bottom,
+  `A5`, or a size of its own in points, `[288, 432]` for a 4 x 6 inch
+  label; `portrait` or `landscape`; margins in points, top, right, bottom,
   left (72 points to the inch). A page break may change the size or
   orientation of the pages after it:
   `{ "pageBreak": true, "page": { "orientation": "landscape" } }`.

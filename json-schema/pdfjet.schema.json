@@ -121,13 +121,10 @@
       "additionalProperties": false,
       "properties": {
         "size": {
-          "enum": [
-            "Letter",
-            "Legal",
-            "Tabloid",
-            "A3",
-            "A4",
-            "A5"
+          "description": "A size by its name, or [width, height] in points (72 to the inch): from 3 to 14400.",
+          "oneOf": [
+            { "enum": ["Letter", "Legal", "Tabloid", "A3", "A4", "A5"] },
+            { "type": "array", "items": { "type": "number", "minimum": 3, "maximum": 14400 }, "minItems": 2, "maxItems": 2 }
           ]
         },
         "orientation": {
@@ -715,13 +712,10 @@
           "description": "The size and orientation of the pages from this one on.",
           "properties": {
             "size": {
-              "enum": [
-                "Letter",
-                "Legal",
-                "Tabloid",
-                "A3",
-                "A4",
-                "A5"
+              "description": "A size by its name, or [width, height] in points (72 to the inch): from 3 to 14400.",
+              "oneOf": [
+                { "enum": ["Letter", "Legal", "Tabloid", "A3", "A4", "A5"] },
+                { "type": "array", "items": { "type": "number", "minimum": 3, "maximum": 14400 }, "minItems": 2, "maxItems": 2 }
               ]
             },
             "orientation": {

@@ -2654,6 +2654,17 @@ fn page_size(page: &Value) -> Result<(f64, f64), String> {
     if !page.is_null() && !page.is_object() {
         return Err(format!("page: {page} is not an object; the size goes in it: \"page\": {{ \"size\": \"A4\" }}"));
     }
+    // A size of its own, [width, height] in points: a label, a card
+    if let Some(Value::Array(a)) = page.get("size") {
+        let size: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+        let [w, h] = size[..] else {
+            return Err(format!("page.size: {} is not a name or [width, height] in points", page["size"]));
+        };
+        if !((3.0..=14400.0).contains(&w) && (3.0..=14400.0).contains(&h)) {
+            return Err(format!("page.size: [{w}, {h}]: a page is from 3 to 14400 points wide and high"));
+        }
+        return orient(page, (w, h));
+    }
     let (w, h) = match page.get("size").map(|s| s.as_str().unwrap_or("?")) {
         None | Some("Letter") => LETTER,
         Some("Legal") => (612.0, 1008.0),
@@ -2661,11 +2672,22 @@ fn page_size(page: &Value) -> Result<(f64, f64), String> {
         Some("A3") => (842.0, 1191.0),
         Some("A4") => (595.0, 842.0),
         Some("A5") => (420.0, 595.0),
-        Some(s) => return Err(format!("page.size: {s} is not Letter, Legal, Tabloid, A3, A4 or A5")),
+        Some(s) => {
+            return Err(format!(
+                "page.size: {s} is not Letter, Legal, Tabloid, A3, A4, A5 or [width, height] in points"
+            ));
+        }
     };
+    orient(page, (w, h))
+}
+
+/// The size as "orientation" says: landscape its longer side across,
+/// portrait its longer side up, the size as given without one
+fn orient(page: &Value, (w, h): (f64, f64)) -> Result<(f64, f64), String> {
     Ok(match page.get("orientation").and_then(Value::as_str) {
-        Some("landscape") => (h, w),
-        None | Some("portrait") => (w, h),
+        Some("landscape") => (w.max(h), w.min(h)),
+        Some("portrait") => (w.min(h), w.max(h)),
+        None => (w, h),
         Some(o) => return Err(format!("page.orientation: {o} is not portrait or landscape")),
     })
 }
@@ -3140,4 +3162,28 @@ fn attachments_of<'a>(doc: &Value, files: &'a HashMap<String, Vec<u8>>) -> Resul
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod page_size_tests {
+    use super::page_size;
+    use serde_json::json;
+
+    #[test]
+    fn sizes_by_name_and_in_points() {
+        assert_eq!(page_size(&json!({ "size": "A4" })), Ok((595.0, 842.0)));
+        assert_eq!(page_size(&json!({ "size": "A4", "orientation": "landscape" })), Ok((842.0, 595.0)));
+        assert_eq!(page_size(&json!({ "size": [288, 432] })), Ok((288.0, 432.0)));
+        assert_eq!(page_size(&json!({ "size": [432, 288] })), Ok((432.0, 288.0)));
+        assert_eq!(page_size(&json!({ "size": [288, 432], "orientation": "landscape" })), Ok((432.0, 288.0)));
+        assert_eq!(page_size(&json!({ "size": [432, 288], "orientation": "portrait" })), Ok((288.0, 432.0)));
+    }
+
+    #[test]
+    fn sizes_refused() {
+        assert!(page_size(&json!({ "size": [288] })).unwrap_err().contains("[width, height]"));
+        assert!(page_size(&json!({ "size": [288, "432"] })).is_err());
+        assert!(page_size(&json!({ "size": [2, 432] })).unwrap_err().contains("3 to 14400"));
+        assert!(page_size(&json!({ "size": "B5" })).unwrap_err().contains("[width, height]"));
+    }
 }

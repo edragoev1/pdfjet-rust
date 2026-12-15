@@ -144,6 +144,18 @@ mod tests {
     }
 
     #[test]
+    fn a_page_of_its_own_size() {
+        let doc = r#"{"title": "Label", "language": "en-US", "page": {"size": [288, 432]}, "content": [
+            {"barcode": "1Z999AA10123456784", "type": "code128", "alt": "Tracking number"}]}"#;
+        let bytes = pdf(doc, &Options::new()).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("/MediaBox [0 0 288 432]") || text.contains("/MediaBox [0.0 0.0 288.0 432.0]"),
+            "no 288 x 432 page"
+        );
+    }
+
+    #[test]
     fn built_in_faces_by_name() {
         assert!(builtin_font("IBMPlexSans-BoldItalic").is_ok());
         assert!(builtin_font("CascadiaMono-Regular").is_ok());
