@@ -1900,7 +1900,9 @@ fn sfnt_checksum(b: &[u8]) -> u32 {
 /// A static font made from the variable font at the axis values given by
 /// their tags, as `[("wght", 350.0)]`: an ordinary .ttf of a variable .ttf,
 /// an ordinary .otf of a variable .otf of CFF2 outlines, to embed as any
-/// other. Making an instance takes a millisecond or two; a
+/// other. Its characters map to the glyphs the font's rvrn feature swaps
+/// in at the values, as Fraunces' upright h, m, n and s with WONK 0.
+/// Making an instance takes a millisecond or two; a
 /// program that uses one many times keeps it, or uses a [`VariableFont`].
 pub fn instance_font(font_file: &[u8], axes: &[(&str, f32)]) -> Result<Vec<u8>, String> {
     let (shape, points) = parse_variable_font(font_file)?;
