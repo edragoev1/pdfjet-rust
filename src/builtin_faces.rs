@@ -129,6 +129,42 @@ impl BuiltinFonts {
     }
 }
 
+/// The variable fonts in the module: IBM Plex Sans upright and italic
+/// (weight 100 to 700, width 85 to 100), the family of nearly every
+/// document made by a program, and Cascadia Mono upright (weight 200 to
+/// 700), for Markdown's code (bold in a heading). Each face is an instance
+/// of one (builtin_faces), made the first time it is asked for and kept
+/// (13 December 2026: in place of 4 static faces of Plex Sans and 2 of
+/// Cascadia Mono; 714 KB of fonts compressed before, 905 KB after, for
+/// every weight). Plex Serif and Cascadia Mono's italics, which few
+/// documents use, are files of the package (npm/fonts), given in the
+/// options as any font; PDFjet Pro's module carries them
+#[cfg(feature = "bundled-fonts")]
+const BUNDLED: Option<[&[u8]; 3]> = Some([
+    include_bytes!("../fonts/IBMPlexSansVar/IBM Plex Sans Var-Roman.ttf"),
+    include_bytes!("../fonts/IBMPlexSansVar/IBM Plex Sans Var-Italic.ttf"),
+    include_bytes!("../fonts/CascadiaMonoVar/CascadiaMono.ttf"),
+]);
+#[cfg(not(feature = "bundled-fonts"))]
+const BUNDLED: Option<[&[u8]; 3]> = None;
+
+/// A built-in face's bytes, by its name (builtin_faces): the instance of
+/// its variable font at its weight and width, made the first time and kept,
+/// up to 4 MB of instances of each font, so that the same Arc is given
+/// again while it is kept (font.rs's caches are by the bytes' address: an
+/// Arc made for each document missed them, and each document's fonts
+/// stayed, 0.85 MB a document, 2 December 2026); None for a face the
+/// module has not, such as Cascadia Mono's italic, and None for every
+/// face without the feature bundled-fonts
+pub fn bundled_face(name: &str) -> Option<Arc<[u8]>> {
+    use std::borrow::Cow::Borrowed;
+    static FONTS: std::sync::OnceLock<Option<BuiltinFonts>> = std::sync::OnceLock::new();
+    let fonts = FONTS.get_or_init(|| {
+        BUNDLED.map(|[sans, italic, mono]| BuiltinFonts::new(Borrowed(sans), Borrowed(italic), Borrowed(mono)))
+    });
+    fonts.as_ref()?.face(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

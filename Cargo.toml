@@ -20,6 +20,7 @@ lto = true
 codegen-units = 1
 
 [features]
+default = ["bundled-fonts"]
 # The variable fonts of fonts/ (Plex Sans upright and italic, Cascadia
 # Mono upright) inside the module, every weight of each an instance of
 # them, for PDFjet's JSON: the npm package's build

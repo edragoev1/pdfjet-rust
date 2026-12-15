@@ -1,25 +1,21 @@
 //! PDFjet in Rust: accessible PDFs from JSON, tagged for screen readers
 //! (PDF/UA-1) and ready for archiving (PDF/A-3a), every one. A document is
-//! the JSON of npm/README.md; `flow::write_json` draws it:
+//! the JSON of npm/README.md; `pdf` draws it, with the built-in fonts:
 //!
 //! ```no_run
-//! use pdfjet::flow::write_json;
-//! use pdfjet::pdf::{PdfOptions, joined};
-//! use std::collections::HashMap;
-//! use std::sync::Arc;
-//!
-//! let doc = br#"{"title": "Hello", "language": "en-US", "content": [{"heading": "Hello", "level": 1}]}"#;
-//! let fonts = |name: &str| -> Result<Arc<[u8]>, String> {
-//!     let family = name.split('-').next().unwrap();
-//!     std::fs::read(format!("fonts/{family}/{name}.otf")).map(Into::into).map_err(|e| e.to_string())
-//! };
-//! let none = HashMap::new();
-//! let pieces = write_json(doc, &none, &HashMap::new(), &fonts, &HashMap::new(), PdfOptions::default()).unwrap();
-//! std::fs::write("hello.pdf", joined(pieces)).unwrap();
+//! let doc = r#"{"title": "Hello", "language": "en-US", "content": [{"heading": "Hello", "level": 1}]}"#;
+//! let bytes = pdfjet::pdf(doc, &pdfjet::Options::new()).unwrap();
+//! std::fs::write("hello.pdf", bytes).unwrap();
 //! ```
+//!
+//! llms.txt is the guide for Rust programs: the rules, and samples of an
+//! invoice, a report made from data, a label drawn at points and a PDF
+//! stamped.
 //!
 //! The same engine compiled to WebAssembly is the npm package
 //! `@pdfjet/core` (src/wasm.rs, npm/).
+
+pub use document::{Font, Options, builtin_font, pdf};
 
 pub mod bar_chart;
 pub mod barcode;
@@ -36,6 +32,7 @@ pub mod crypto;
 pub mod decompressor;
 #[cfg(feature = "encryption")]
 mod decryptor;
+pub mod document;
 pub mod draw;
 pub mod draw_api;
 pub mod draw_text;

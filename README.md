@@ -15,6 +15,21 @@ This is the source of two packages:
 PDFjet has made PDFs since 2001, in Java, C#, Go and Swift. This is its
 engine in Rust, with an API of its own: a document is JSON.
 
+## Rust
+
+```rust
+let doc = r#"{"title": "Hello", "language": "en-US", "content": [{"heading": "Hello", "level": 1}]}"#;
+let bytes = pdfjet::pdf(doc, &pdfjet::Options::new())?;
+std::fs::write("hello.pdf", bytes)?;
+```
+
+The document is the JSON of [npm/README.md](npm/README.md); images and
+fonts are given in `Options` by their names. The built-in fonts, IBM Plex
+Sans and Cascadia Mono, are in the crate (the feature `bundled-fonts`, on
+by default). [llms.txt](llms.txt) is the guide for Rust programs, with
+samples: an invoice, a report made from data, a label drawn at points, a
+PDF stamped.
+
 ## Build
 
 ```bash
