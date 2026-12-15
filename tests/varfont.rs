@@ -58,11 +58,12 @@ fn post_script_name(font: &[u8]) -> String {
 
 #[test]
 fn the_bytes_of_go() {
-    // FNV-1a of Go's instances, of the same font and values
+    // FNV-1a of Go's instances, of the same font and values; at wght 100 the font's rvrn
+    // swaps the fraction slash and the naira and won signs
     for (axes, hash, size) in [
         (&[("wght", 350.0)][..], 0x2c0b8f855c019283u64, 320492),
         (&[("wght", 550.0), ("wdth", 87.5)][..], 0x2d1d3dec195f5b08, 320396),
-        (&[("wght", 100.0)][..], 0x280b718313edde8f, 320584),
+        (&[("wght", 100.0)][..], 0x109469223de26d02, 331780),
         (&[][..], 0x6a6f289795f7ae43, 320484),
     ] {
         let font = instance(axes);

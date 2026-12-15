@@ -25,6 +25,8 @@ use std::sync::{Arc, Mutex};
 
 #[path = "varcff2.rs"]
 mod varcff2;
+#[path = "varrvrn.rs"]
+mod varrvrn;
 
 type R<T> = Result<T, String>;
 
@@ -544,6 +546,12 @@ impl<'a> Instancer<'a> {
         self.shape.table(self.file, tag)
     }
 
+    /// The cmap of the instance with the glyphs the font's rvrn feature
+    /// swaps in at its coordinates; None when it swaps none
+    fn rvrn_cmap(&self) -> Option<Vec<u8>> {
+        varrvrn::rvrn_cmap(self.table(b"GSUB"), self.table(b"cmap"), self.table(b"maxp"), &self.coords)
+    }
+
     fn instance(mut self) -> R<Vec<u8>> {
         if let Some(cff2) = &self.shape.cff2 {
             return self.cff2_instance(cff2);
@@ -568,6 +576,9 @@ impl<'a> Instancer<'a> {
         }
         if let Some(name) = self.table(b"name") {
             tables.insert(*b"name", self.write_name(name)?.into());
+        }
+        if let Some(cmap) = self.rvrn_cmap() {
+            tables.insert(*b"cmap", cmap.into());
         }
         Ok(write_sfnt(&tables))
     }

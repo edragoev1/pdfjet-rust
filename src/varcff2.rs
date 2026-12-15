@@ -1263,6 +1263,9 @@ impl<'a> Instancer<'a> {
         if let Some(gpos) = self.table(b"GPOS") {
             tables.insert(*b"GPOS", self.patch_gpos(gpos)?);
         }
+        if let Some(cmap) = self.rvrn_cmap() {
+            tables.insert(*b"cmap", cmap.into());
+        }
         Ok(super::write_sfnt(&tables))
     }
 }
