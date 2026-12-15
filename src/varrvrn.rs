@@ -36,6 +36,27 @@ pub(super) fn rvrn_cmap(gsub: Option<Sfnt>, cmap: Option<Sfnt>, maxp: Option<Sfn
     if changed { Some(write_unicode_cmap(&mapped)) } else { None }
 }
 
+/// The work the rvrn feature may take, per byte of the GSUB table, past a
+/// floor: the conditions checked, the glyphs looked up and the glyphs of the
+/// coverages read. Fraunces takes a few thousand; a GSUB made to take more,
+/// as one with thousands of lookups that each pass over every glyph, has its
+/// rvrn left out, and the font is kept as it is. As Go.
+const WORK_PER_BYTE: i64 = 16;
+const WORK_FLOOR: i64 = 1 << 20;
+
+/// The work left to the rvrn feature
+struct Work(i64);
+
+impl Work {
+    fn spend(&mut self, n: i64) -> R<()> {
+        self.0 -= n;
+        if self.0 < 0 {
+            return bad("a GSUB table whose rvrn takes more work than its size allows");
+        }
+        Ok(())
+    }
+}
+
 /// The glyphs the rvrn feature swaps at the coordinates. The first
 /// FeatureVariation record whose conditions the coordinates meet replaces
 /// the lookups of the features it names; the lookups of each rvrn feature
@@ -47,6 +68,7 @@ fn substitutions(gsub: Sfnt, coords: &[f64], num_glyphs: i64) -> R<BTreeMap<i64,
     if gsub.u16(0)? != 1 {
         return Ok(swap);
     }
+    let mut work = Work(WORK_PER_BYTE * gsub.len() + WORK_FLOOR);
     let feature_list = gsub.u16(6)?;
     let lookup_list = gsub.u16(8)?;
     // The rvrn features, by their index in the feature list, with the
@@ -65,7 +87,7 @@ fn substitutions(gsub: Sfnt, coords: &[f64], num_glyphs: i64) -> R<BTreeMap<i64,
     if gsub.u16(2)? >= 1 {
         let variations = gsub.u32(10)?;
         if variations != 0 {
-            for (index, at) in matched_feature_tables(gsub, variations, coords)? {
+            for (index, at) in matched_feature_tables(gsub, variations, coords, &mut work)? {
                 if let Some(f) = features.get_mut(&index) {
                     *f = at;
                 }
@@ -84,7 +106,7 @@ fn substitutions(gsub: Sfnt, coords: &[f64], num_glyphs: i64) -> R<BTreeMap<i64,
             return bad("a lookup index past the GSUB lookup list");
         }
         let lookup = lookup_list + gsub.u16(lookup_list + 2 + 2 * index)?;
-        apply_single_lookup(gsub, lookup, num_glyphs, &mut swap)?;
+        apply_single_lookup(gsub, lookup, num_glyphs, &mut swap, &mut work)?;
     }
     swap.retain(|from, to| from != to);
     Ok(swap)
@@ -94,7 +116,7 @@ fn substitutions(gsub: Sfnt, coords: &[f64], num_glyphs: i64) -> R<BTreeMap<i64,
 /// coordinates meet, the offsets in GSUB of the feature tables that replace
 /// the features of the feature list, by their index; none when no record
 /// matches.
-fn matched_feature_tables(gsub: Sfnt, variations: i64, coords: &[f64]) -> R<BTreeMap<i64, i64>> {
+fn matched_feature_tables(gsub: Sfnt, variations: i64, coords: &[f64], work: &mut Work) -> R<BTreeMap<i64, i64>> {
     let mut tables = BTreeMap::new();
     if gsub.u16(variations)? != 1 {
         return Ok(tables);
@@ -103,7 +125,7 @@ fn matched_feature_tables(gsub: Sfnt, variations: i64, coords: &[f64]) -> R<BTre
     for i in 0..records {
         let record = variations + 8 + 8 * i;
         let condition_set = gsub.u32(record)?;
-        if condition_set != 0 && !conditions_met(gsub, variations + condition_set, coords)? {
+        if condition_set != 0 && !conditions_met(gsub, variations + condition_set, coords, work)? {
             continue;
         }
         let substitution = gsub.u32(record + 4)?;
@@ -123,9 +145,10 @@ fn matched_feature_tables(gsub: Sfnt, variations: i64, coords: &[f64]) -> R<BTre
 /// axis in its range, bounds included. A condition of a format other than
 /// 1, the only one OpenType defines, or of an axis the font has not, is not
 /// met, as the specification asks.
-fn conditions_met(gsub: Sfnt, set: i64, coords: &[f64]) -> R<bool> {
+fn conditions_met(gsub: Sfnt, set: i64, coords: &[f64], work: &mut Work) -> R<bool> {
     let n = gsub.u16(set)?;
     for i in 0..n {
+        work.spend(1)?;
         let at = set + gsub.u32(set + 2 + 4 * i)?;
         if gsub.u16(at)? != 1 {
             return Ok(false);
@@ -147,7 +170,13 @@ fn conditions_met(gsub: Sfnt, set: i64, coords: &[f64]) -> R<bool> {
 /// glyph it became, and the first subtable that covers it swaps it. A
 /// subtable of another type is passed over, and a substitute past the
 /// glyphs of the font is not taken.
-fn apply_single_lookup(gsub: Sfnt, lookup: i64, num_glyphs: i64, swap: &mut BTreeMap<i64, i64>) -> R<()> {
+fn apply_single_lookup(
+    gsub: Sfnt,
+    lookup: i64,
+    num_glyphs: i64,
+    swap: &mut BTreeMap<i64, i64>,
+    work: &mut Work,
+) -> R<()> {
     let lookup_type = gsub.u16(lookup)?;
     let mut subtables = Vec::new();
     let n = gsub.u16(lookup + 4)?;
@@ -162,12 +191,13 @@ fn apply_single_lookup(gsub: Sfnt, lookup: i64, num_glyphs: i64, swap: &mut BTre
             at += gsub.u32(at + 4)?;
         }
         if kind == 1 {
-            subtables.push(single_substitutions(gsub, at)?);
+            subtables.push(single_substitutions(gsub, at, work)?);
         }
     }
     if subtables.is_empty() {
         return Ok(());
     }
+    work.spend(num_glyphs)?;
     for from in 0..num_glyphs {
         let now = swap.get(&from).copied().unwrap_or(from);
         for subst in &subtables {
@@ -183,9 +213,10 @@ fn apply_single_lookup(gsub: Sfnt, lookup: i64, num_glyphs: i64, swap: &mut BTre
 }
 
 /// The glyphs a single substitution subtable, of format 1 or 2, swaps
-fn single_substitutions(gsub: Sfnt, at: i64) -> R<HashMap<i64, i64>> {
+fn single_substitutions(gsub: Sfnt, at: i64, work: &mut Work) -> R<HashMap<i64, i64>> {
     let format = gsub.u16(at)?;
     let covered = coverage_glyphs(gsub, at + gsub.u16(at + 2)?)?;
+    work.spend(covered.len() as i64 + 1)?;
     let mut subst = HashMap::new();
     if format == 1 {
         let delta = gsub.i16(at + 4)?;
@@ -232,7 +263,10 @@ fn coverage_glyphs(gsub: Sfnt, at: i64) -> R<Vec<i64>> {
 /// The characters the font maps and their glyphs, by character, from its
 /// Unicode subtable of format 12 (platform 3, encoding 10, or platform 0,
 /// encoding 4 or 6), else of format 4 (platform 3, encoding 1, or platform
-/// 0, encoding 3): the ones PDFjet reads.
+/// 0, encoding 3): the ones PDFjet reads. As PDFjet's font reader, a group
+/// or a segment maps only the characters past those of the ones before it:
+/// the first wins, and no font is read for longer than its characters take,
+/// as one whose groups each cover all of Unicode would be.
 fn read_unicode_cmap(cmap: Sfnt) -> R<Vec<(i64, i64)>> {
     let n = cmap.u16(2)?;
     let (mut format12, mut format4) = (-1i64, -1i64);
@@ -251,15 +285,17 @@ fn read_unicode_cmap(cmap: Sfnt) -> R<Vec<(i64, i64)>> {
     let mut mapped = BTreeMap::new();
     if format12 != -1 {
         let groups = cmap.u32(format12 + 12)?;
+        let mut next = 0;
         for i in 0..groups {
             let record = format12 + 16 + 12 * i;
             let (start, end, gid) = (cmap.u32(record)?, cmap.u32(record + 4)?, cmap.u32(record + 8)?);
             if end < start || end > 0x10FFFF {
                 return bad("a cmap group out of order");
             }
-            for c in start..=end {
+            for c in start.max(next)..=end {
                 mapped.insert(c, gid + c - start);
             }
+            next = next.max(end + 1);
         }
     } else if format4 != -1 {
         let seg_count = cmap.u16(format4 + 6)? / 2;
@@ -267,10 +303,11 @@ fn read_unicode_cmap(cmap: Sfnt) -> R<Vec<(i64, i64)>> {
         let starts = ends + 2 * seg_count + 2;
         let deltas = starts + 2 * seg_count;
         let ranges = deltas + 2 * seg_count;
+        let mut next = 0;
         for i in 0..seg_count {
             let (start, end) = (cmap.u16(starts + 2 * i)?, cmap.u16(ends + 2 * i)?);
             let (delta, range_offset) = (cmap.u16(deltas + 2 * i)?, cmap.u16(ranges + 2 * i)?);
-            let mut c = start;
+            let mut c = start.max(next);
             while c <= end && c != 0xFFFF {
                 let gid = if range_offset == 0 {
                     (c + delta) & 0xFFFF
@@ -283,6 +320,7 @@ fn read_unicode_cmap(cmap: Sfnt) -> R<Vec<(i64, i64)>> {
                 }
                 c += 1;
             }
+            next = next.max(end + 1);
         }
     } else {
         return bad("no Unicode cmap subtable");
@@ -383,4 +421,44 @@ fn write_unicode_cmap(mapped: &[(i64, i64)]) -> Vec<u8> {
     }
     cmap.extend_from_slice(&format12);
     cmap
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A GSUB whose rvrn feature names 32,000 lookups, each of a subtable
+    /// that covers every glyph, which would pass over 65,535 glyphs 32,000
+    /// times, has its rvrn left out: more work than its size allows
+    #[test]
+    fn an_rvrn_of_too_many_lookups_is_left_out() {
+        let lookups = 32000; // as many as the 16-bit offsets of the lookup list reach
+        let feature_list = 12;
+        let feature = feature_list + 8;
+        let lookup_list = feature + 4 + 2 * lookups;
+        let lookup = lookup_list + 2 + 2 * lookups;
+        let subtable = lookup + 8;
+        let coverage = subtable + 6;
+        let mut gsub = Vec::new();
+        for v in [1, 0, 10, feature_list, lookup_list, 0, 1] {
+            put_u16(&mut gsub, v);
+        }
+        gsub.extend_from_slice(b"rvrn");
+        put_u16(&mut gsub, feature - feature_list);
+        put_u16(&mut gsub, 0);
+        put_u16(&mut gsub, lookups);
+        for i in 0..lookups {
+            put_u16(&mut gsub, i);
+        }
+        put_u16(&mut gsub, lookups);
+        for _ in 0..lookups {
+            put_u16(&mut gsub, lookup - lookup_list); // every lookup the same
+        }
+        for v in [1, 0, 1, subtable - lookup, 1, coverage - subtable, 1, 2, 1, 0, 0xFFFF, 0] {
+            put_u16(&mut gsub, v);
+        }
+        let start = std::time::Instant::now();
+        assert!(substitutions(Sfnt(&gsub), &[], 0xFFFF).is_err());
+        assert!(start.elapsed().as_secs() < 10, "rvrn took {:?}", start.elapsed());
+    }
 }

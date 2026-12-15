@@ -85,3 +85,43 @@ fn the_cmap_stays_where_rvrn_swaps_nothing() {
     assert!(table(&font, b"cmap").is_some());
     assert_eq!(table(&font, b"cmap"), table(&instance, b"cmap"));
 }
+
+/// A cmap of format 12 whose 20,000 groups each map U+0020 to U+10FFFF, a
+/// font made to be read for hours, is read once: each group maps only the
+/// characters past those of the groups before it, as pdfjet's Go test
+#[test]
+fn a_cmap_of_repeated_groups_is_read_once() {
+    let groups: u32 = 20000;
+    let mut cmap = Vec::new();
+    for v in [0u16, 1, 3, 10] {
+        cmap.extend_from_slice(&v.to_be_bytes());
+    }
+    cmap.extend_from_slice(&12u32.to_be_bytes());
+    cmap.extend_from_slice(&12u16.to_be_bytes());
+    cmap.extend_from_slice(&0u16.to_be_bytes());
+    for v in [16 + 12 * groups, 0, groups] {
+        cmap.extend_from_slice(&v.to_be_bytes());
+    }
+    for _ in 0..groups {
+        for v in [0x20u32, 0x10FFFF, 0] {
+            cmap.extend_from_slice(&v.to_be_bytes());
+        }
+    }
+    let mut font = read(FRAUNCES);
+    while !font.len().is_multiple_of(4) {
+        font.push(0);
+    }
+    let at = font.len() as u32;
+    font.extend_from_slice(&cmap);
+    let n = u16::from_be_bytes([font[4], font[5]]) as usize;
+    for i in 0..n {
+        let r = 12 + 16 * i;
+        if &font[r..r + 4] == b"cmap" {
+            font[r + 8..r + 12].copy_from_slice(&at.to_be_bytes());
+            font[r + 12..r + 16].copy_from_slice(&(cmap.len() as u32).to_be_bytes());
+        }
+    }
+    let start = std::time::Instant::now();
+    instance_font(&font, &[("WONK", 0.0)]).unwrap();
+    assert!(start.elapsed().as_secs() < 10, "the instance took {:?}", start.elapsed());
+}
