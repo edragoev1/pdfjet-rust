@@ -197,7 +197,7 @@ fn apply_single_lookup(
     if subtables.is_empty() {
         return Ok(());
     }
-    work.spend(num_glyphs)?;
+    work.spend(num_glyphs * subtables.len() as i64)?; // each glyph is looked up in each subtable
     for from in 0..num_glyphs {
         let now = swap.get(&from).copied().unwrap_or(from);
         for subst in &subtables {
@@ -455,6 +455,37 @@ mod tests {
             put_u16(&mut gsub, lookup - lookup_list); // every lookup the same
         }
         for v in [1, 0, 1, subtable - lookup, 1, coverage - subtable, 1, 2, 1, 0, 0xFFFF, 0] {
+            put_u16(&mut gsub, v);
+        }
+        let start = std::time::Instant::now();
+        assert!(substitutions(Sfnt(&gsub), &[], 0xFFFF).is_err());
+        assert!(start.elapsed().as_secs() < 10, "rvrn took {:?}", start.elapsed());
+    }
+
+    /// A GSUB whose rvrn lookup has 32,000 subtables, the same one each
+    /// time, which covers one glyph, has its rvrn left out: the work of a
+    /// lookup is its glyphs times its subtables
+    #[test]
+    fn an_rvrn_of_too_many_subtables_is_left_out() {
+        let subtables = 32000; // as many as the 16-bit offsets of the lookup reach
+        let feature_list = 12;
+        let feature = feature_list + 8;
+        let lookup_list = feature + 6;
+        let lookup = lookup_list + 4;
+        let subtable = lookup + 6 + 2 * subtables;
+        let coverage = subtable + 6;
+        let mut gsub = Vec::new();
+        for v in [1, 0, 10, feature_list, lookup_list, 0, 1] {
+            put_u16(&mut gsub, v);
+        }
+        gsub.extend_from_slice(b"rvrn");
+        for v in [feature - feature_list, 0, 1, 0, 1, lookup - lookup_list, 1, 0, subtables] {
+            put_u16(&mut gsub, v);
+        }
+        for _ in 0..subtables {
+            put_u16(&mut gsub, subtable - lookup); // every subtable the same
+        }
+        for v in [1, coverage - subtable, 1, 1, 1, 0] {
             put_u16(&mut gsub, v);
         }
         let start = std::time::Instant::now();
