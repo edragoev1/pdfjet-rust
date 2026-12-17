@@ -164,6 +164,10 @@ pub struct TextFrame {
     // The space between paragraphs that set_paragraph_gap sets, in points,
     // when it was set: the rows are then off the grid
     paragraph_gap: Option<f64>,
+    // set_first_row_hangs: the frame's first row just under its top, off
+    // the grid; and whether the open row is that row
+    first_row_hangs: bool,
+    row_hangs: bool,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -227,6 +231,8 @@ impl TextFrame {
             listener: None,
             line_spacing: 1.0,
             paragraph_gap: None,
+            first_row_hangs: false,
+            row_hangs: false,
             x: 0.0,
             y: 0.0,
             w: 0.0,
@@ -319,6 +325,18 @@ impl TextFrame {
         self.paragraph_gap = Some(if gap > 0.0 { f(gap) } else { 0.0 });
     }
 
+    /// SetFirstRowHangs: the frame's first row hangs just under the top of
+    /// the frame, as low as its tallest text needs and no lower, off the
+    /// grid; the rows after it go on the grid, on the first of its lines
+    /// with room under that row. Off unless set: a first row of text larger
+    /// than the grid's goes lower by whole lines of the grid, and a size
+    /// made larger may leave room above it, or none, as it fits the lines.
+    /// Rust only; no effect with set_paragraph_gap, whose rows are all off
+    /// the grid.
+    pub fn set_first_row_hangs(&mut self, hangs: bool) {
+        self.first_row_hangs = hangs;
+    }
+
     /// The text line of the grid, found the first time: the frame's main
     /// text, whose ascent below the top of the frame is the baseline of the
     /// grid's first line, and whose line advance the distance between its
@@ -352,7 +370,7 @@ impl TextFrame {
     /// extra.
     fn place_for(&self, fonts: &[Font], above: f64) -> (usize, f64) {
         let extra = f(self.row_below + above);
-        if self.paragraph_gap.is_some() {
+        if self.paragraph_gap.is_some() || self.row_hangs {
             return (self.row_base, f(self.row_shift + extra));
         }
         let room = f(f(f(self.row_empty as f64) * self.line_advance(fonts, self.grid_ref())) / 2.0);
@@ -562,6 +580,7 @@ impl TextFrame {
         self.row_open = false;
         self.row_placed = false;
         self.first_row = false;
+        self.row_hangs = false;
         self.row_index = 0;
         self.next_index = 0;
         self.below_extra = 0.0;
@@ -649,6 +668,7 @@ impl TextFrame {
     fn open_row(&mut self, fonts: &[Font], lr: LineRef) -> bool {
         self.grid();
         let first = !self.row_placed;
+        self.row_hangs = first && self.first_row_hangs && self.paragraph_gap.is_none();
         self.row_base = if first { 0 } else { self.next_index };
         self.row_below = if first { 0.0 } else { self.below_extra };
         self.row_shift = if first { 0.0 } else { self.shift };
@@ -981,6 +1001,13 @@ impl TextFrame {
         self.shift = shift;
         self.below_extra = below;
         self.y_text = f(self.baseline_at(fonts, index) + shift);
+        if self.row_hangs {
+            // The rows after the hanging one back on the grid: what it hangs
+            // below its line counted as extra below it, which the next row
+            // takes whole lines of the grid for
+            self.below_extra = f(below + shift);
+            self.shift = 0.0;
+        }
         let y_text = self.y_text;
         for k in 0..self.row.len() {
             let (pi, lr, has_text, starts, ends) = {

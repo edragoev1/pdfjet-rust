@@ -395,3 +395,48 @@ fn set_paragraph_gap_is_from_the_text_in_any_font_and_size() {
         }
     }
 }
+
+/// set_first_row_hangs (Rust only, for PDFjet Write): the first row of a
+/// frame just under its top, as low as its largest text needs, at every
+/// size; the rows after it back on the grid, under it
+#[test]
+fn a_hanging_first_row_moves_with_its_size_and_the_rest_stay_on_the_grid() {
+    let (mut pdf, font) = pdf();
+    let f = &pdf.fonts[font];
+    let (ascent, descent) = (|s: f64| f.get_ascent(s), |s: f64| f.get_descent(s));
+    let step = f.get_body_height(12.0) + f.get_line_gap(12.0);
+    let grid_first = 50.0 + ascent(12.0);
+    let (a, d) = (
+        [12.0, 20.0, 30.0, 36.0, 48.0, 60.0, 72.0].map(ascent),
+        [12.0, 20.0, 30.0, 36.0, 48.0, 60.0, 72.0].map(descent),
+    );
+    let mut last = 0.0;
+    for (k, big) in [12.0, 20.0, 30.0, 36.0, 48.0, 60.0, 72.0].into_iter().enumerate() {
+        let mut first = paragraph(TextLine::new(font, 12.0, "Hello "));
+        first.add(TextLine::new(font, big, "This"));
+        let mut frame =
+            TextFrame::new(vec![first, paragraph(TextLine::new(font, 12.0, "The text under it, on the grid."))]);
+        frame.set_width(400.0);
+        frame.set_first_row_hangs(true);
+        let rows = baselines(&mut pdf, &mut frame, &[10.0]);
+        assert_eq!(rows.len(), 2, "{big}: {rows:?}");
+        // Just under the top: at the ascent of the largest text, never lower
+        let want = 50.0 + a[k].max(a[0]);
+        assert!((rows[0] - want).abs() < 0.01, "{big}: {} not {want}", rows[0]);
+        assert!(rows[0] >= last, "{big}: moves down as the size grows");
+        last = rows[0];
+        // The next paragraph on a line of the grid, below the first row's
+        // text by at least half the empty line, as after any larger row
+        let lines = (rows[1] - grid_first) / step;
+        assert!((lines - lines.round()).abs() < 0.001, "{big}: {} off the grid", rows[1]);
+        assert!(rows[1] - a[0] >= rows[0] + d[k] + step / 2.0 - 0.01, "{big}: {rows:?}");
+    }
+    // Off, as before: a first row of larger text goes lower by whole lines
+    let mut first = paragraph(TextLine::new(font, 12.0, "Hello "));
+    first.add(TextLine::new(font, 36.0, "This"));
+    let mut frame = TextFrame::new(vec![first]);
+    frame.set_width(400.0);
+    let rows = baselines(&mut pdf, &mut frame, &[10.0]);
+    let lines = (rows[0] - grid_first) / step;
+    assert!((lines - lines.round()).abs() < 0.001 && lines >= 1.0, "{rows:?}");
+}
