@@ -255,8 +255,12 @@ impl Markdown {
     }
 
     fn new_page(&mut self, pdf: &mut Pdf) {
-        if self.page.is_some() {
+        if let Some(left) = self.page {
             self.finish_quote_bars(pdf);
+            // The page left behind is in no container any more: what is drawn on it
+            // afterwards, such as a footer, is not a kid of a list or a quote that
+            // goes on (PDF/UA-1, 7.2-19)
+            self.pages[left].struct_parent = None;
         }
         self.pages.push(Page::new(self.page_size.0, self.page_size.1).expect("a page size of Markdown's"));
         let index = self.pages.len() - 1;
