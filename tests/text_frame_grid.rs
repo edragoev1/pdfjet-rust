@@ -563,3 +563,53 @@ fn a_heading_never_ends_a_column_alone() {
         }
     }
 }
+
+/// The rows of the frame at 10, 10, each the text drawn on it.
+fn row_texts(pdf: &mut Pdf, frame: &mut TextFrame) -> Vec<String> {
+    let rows: Rc<RefCell<Vec<(f64, String)>>> = Rc::default();
+    let into = rows.clone();
+    frame.set_listener(Some(Box::new(move |line, _, y, _| {
+        let mut r = into.borrow_mut();
+        match r.last_mut() {
+            Some(row) if row.0 == y => row.1.push_str(&line.text),
+            _ => r.push((y, line.text.clone())),
+        }
+    })));
+    let mut pages = vec![Page::new(612.0, 792.0).unwrap()];
+    let mut p = detached(pdf, &mut pages, 0);
+    let fonts = p.fonts;
+    frame.set_location(10.0, 10.0);
+    frame.draw_on(fonts, Some(&mut p));
+    rows.borrow().iter().map(|r| r.1.clone()).collect()
+}
+
+#[test]
+fn a_long_word_of_joined_lines_fills_its_rows() {
+    // A word longer than a row, of text lines joined with no space between
+    // (words of three languages): set_long_words_fill_rows breaks it as the
+    // same word of one text line, each row full; unset, broken between lines
+    let (mut pdf, font) = pdf();
+    let word = "m".repeat(30) + "αβψabc" + &"n".repeat(30) + " end";
+    let pieces = ["m".repeat(30), "αβψ".into(), "abc".into(), "n".repeat(30), " end".into()];
+    let frame_of = |texts: &[String], fill: bool| {
+        let mut p = Paragraph::new();
+        for (i, t) in texts.iter().enumerate() {
+            let line = TextLine::new(font, 12.0, t);
+            if i == 0 { p.add(line) } else { p.add_joined(line) }
+        }
+        let mut frame = TextFrame::new(vec![p]);
+        frame.set_width(400.0);
+        frame.set_height(500.0);
+        frame.set_long_words_fill_rows(fill);
+        frame
+    };
+    let one = row_texts(&mut pdf, &mut frame_of(&[word], false));
+    assert_eq!(one.len(), 2, "{one:?}");
+    let filled = row_texts(&mut pdf, &mut frame_of(&pieces, true));
+    assert_eq!(filled, one);
+    let unset = row_texts(&mut pdf, &mut frame_of(&pieces, false));
+    assert_eq!(unset[0], "m".repeat(30), "as it was, broken between the lines: {unset:?}");
+    // Short, the joined lines stay together on one row either way
+    let short = ["hello".to_string(), "αβψ".into(), " and more".into()];
+    assert_eq!(row_texts(&mut pdf, &mut frame_of(&short, true)).len(), 1);
+}

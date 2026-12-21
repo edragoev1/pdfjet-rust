@@ -186,6 +186,11 @@ pub struct TextFrame {
     // heading, the text under it on the next, and larger text moving a row
     // only past what the line has spare
     headings_with_text: bool,
+    // set_long_words_fill_rows: a word longer than a row, of text lines
+    // joined with no space between, filling each row
+    long_words_fill: bool,
+    // Whether the token is the rest of such a word, begun on a row before
+    in_long_word: bool,
     row_hangs: bool,
     pub x: f64,
     pub y: f64,
@@ -253,6 +258,8 @@ impl TextFrame {
             first_row_hangs: false,
             empty_line_between: true,
             headings_with_text: false,
+            long_words_fill: false,
+            in_long_word: false,
             row_hangs: false,
             x: 0.0,
             y: 0.0,
@@ -356,6 +363,16 @@ impl TextFrame {
     /// the grid.
     pub fn set_first_row_hangs(&mut self, hangs: bool) {
         self.first_row_hangs = hangs;
+    }
+
+    /// A word longer than a row whose pieces are text lines joined with no
+    /// space between (words of another language or style run on): true
+    /// fills each row with it, its pieces one after another and broken
+    /// between characters at the row's end, as a word of one text line is.
+    /// Off unless set: each piece of such a word starts a row of its own,
+    /// as the word does not fit one. Rust only.
+    pub fn set_long_words_fill_rows(&mut self, fill: bool) {
+        self.long_words_fill = fill;
     }
 
     /// SetEmptyLineBetweenParagraphs: false puts the next paragraph on the
@@ -878,6 +895,41 @@ impl TextFrame {
             if joins_next {
                 joined = self.joined_width(fonts, pi, self.line_index, f(run_length + token_width), available);
             }
+            // A word no row holds, of text lines joined: each piece where
+            // there is room, the next on after it, the row's end broken
+            // between characters (set_long_words_fill_rows); and the rest of
+            // such a word begun on a row before, its last piece too
+            let never_fits = self.long_words_fill
+                && !leading
+                && !reserved
+                && (self.in_long_word
+                    || joins_next && {
+                        let whole = self.joined_width(fonts, pi, self.line_index, token_width, self.w);
+                        f(token_width + whole) > self.w
+                    });
+            self.in_long_word = never_fits;
+            if never_fits {
+                if f(run_length + token_width) <= available {
+                    run_length = f(run_length + add_text(&mut buf));
+                    self.token_index += 1;
+                    self.token_start = 0;
+                    self.in_long_word = joins_next;
+                    self.leading_space = space_to_next;
+                    continue;
+                }
+                let head = self.head_within(fonts, m, token, f(available - run_length));
+                if head > 0 && head < token.len() {
+                    buf.extend_from_slice(&token[..head]);
+                    self.token_start += head;
+                    self.add_to_row(pi, lr, std::mem::take(&mut buf), false);
+                    self.draw_row(fonts, page.as_deref_mut(), false);
+                    run_length = 0.0;
+                    self.x_text = self.x;
+                    self.row_open = false;
+                    self.next_index = self.row_index + 1;
+                    continue;
+                }
+            }
             if reserved || f(f(run_length + token_width) + joined) <= available {
                 run_length = f(run_length + add_text(&mut buf));
                 self.token_index += 1;
@@ -951,12 +1003,22 @@ impl TextFrame {
     /// headThatFits: the length of the start of the token, whole
     /// characters, that fits the width of the frame, one character at least
     fn head_that_fits(&self, fonts: &[Font], m: Measure, token: &[u32]) -> usize {
-        let mut end = next_character_break_in(token, 0);
+        self.head_within(fonts, m, token, self.w).max(next_character_break_in(token, 0))
+    }
+
+    // The length of the start of the token, whole characters, no wider
+    // than the width given; 0 when its first character is wider
+    fn head_within(&self, fonts: &[Font], m: Measure, token: &[u32], limit: f64) -> usize {
+        let first = next_character_break_in(token, 0);
+        if m.width(fonts, &token[..first]) > limit {
+            return 0;
+        }
+        let mut end = first;
         let mut run = m.run(fonts, &token[..end]);
         while end < token.len() {
             let next = next_character_break_in(token, end);
             let grown = m.join(fonts, run, &token[end..next]);
-            if m.width_of(fonts, grown, &token[..next]) > self.w {
+            if m.width_of(fonts, grown, &token[..next]) > limit {
                 break;
             }
             end = next;
