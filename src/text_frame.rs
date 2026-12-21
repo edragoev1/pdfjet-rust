@@ -740,6 +740,16 @@ impl TextFrame {
         if !first && !self.fits(fonts, above, descent) {
             return false;
         }
+        // A heading kept with the first line of the text it heads: one that
+        // would be the last of the frame goes on in the next with it
+        if !first
+            && self.headings_with_text
+            && lr.1 == 0
+            && self.tokens.is_none()
+            && !self.fits_with_next(fonts, lr.0, above)
+        {
+            return false;
+        }
         self.row_above = above;
         self.row_descent = descent;
         let (index, shift) = self.place_for(fonts, 0.0);
@@ -750,6 +760,27 @@ impl TextFrame {
         self.first_row = first;
         self.row_placed = true;
         true
+    }
+
+    /// fitsWithNext: the heading of the paragraph at the index, on the row
+    /// about to open, and the first line of the paragraph after it, as on
+    /// the next row, both fit in the frame; true for any other paragraph,
+    /// and for a heading with no text after it
+    fn fits_with_next(&self, fonts: &[Font], pi: usize, above: f64) -> bool {
+        let (Some(heading), Some(next)) = (self.paragraphs.get(pi), self.paragraphs.get(pi + 1)) else {
+            return true;
+        };
+        if self.h <= 0.0 || !is_heading(heading) || is_empty_paragraph(next) || next.lines.is_empty() {
+            return true;
+        }
+        let (Some(h), Some(n)) = (heading.lines.first(), next.lines.first()) else {
+            return true;
+        };
+        let (index, shift) = self.place_for(fonts, above);
+        let below = self.extra_below(fonts, h);
+        let next_index = index + 1 + self.lines_for(fonts, f(below + self.extra_above(fonts, n)));
+        let bottom = f(f(self.baseline_at(fonts, next_index) + shift) + fonts[n.font].get_descent(n.font_size));
+        bottom <= f(self.y + self.h)
     }
 
     /// fits: the open row, or the row about to open, fits in the height of

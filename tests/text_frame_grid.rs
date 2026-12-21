@@ -522,3 +522,44 @@ fn headings_sit_with_their_text_on_the_grid() {
         assert_eq!(at, vec![0, 1, 3, 4, 6, 7, 8], "{spacing}");
     }
 }
+
+/// With set_headings_with_their_text, a heading that would be the last
+/// row of a column goes on in the next with the first line of its text
+#[test]
+fn a_heading_never_ends_a_column_alone() {
+    let (mut pdf, font) = pdf();
+    let f = &pdf.fonts[font];
+    let step = f.get_body_height(12.0) + f.get_line_gap(12.0);
+    let descent = f.get_descent(12.0);
+    let grid_first = f.get_ascent(12.0);
+    for keep in [false, true] {
+        let mut ps: Vec<Paragraph> =
+            (0..4).map(|i| paragraph(TextLine::new(font, 12.0, &format!("paragraph {i} in the main size")))).collect();
+        ps.push(heading(TextLine::new(font, 12.0, "The heading"), "H2"));
+        ps.extend((0..4).map(|i| paragraph(TextLine::new(font, 12.0, &format!("its text {i} in the main size")))));
+        let mut frame = TextFrame::new(ps);
+        frame.set_width(250.0);
+        frame.set_empty_line_between_paragraphs(false);
+        frame.set_headings_with_their_text(keep);
+        // Room for six lines: four paragraphs, the empty line, the heading
+        frame.set_height(grid_first + 5.0 * step + descent + 0.5);
+        let drawn: Rc<RefCell<Vec<(String, f64)>>> = Rc::default();
+        let into = drawn.clone();
+        frame.set_listener(Some(Box::new(move |l, x, _, _| into.borrow_mut().push((l.text.clone(), x)))));
+        let mut pages = vec![Page::new(612.0, 792.0).unwrap()];
+        let mut p = detached(&mut pdf, &mut pages, 0);
+        let fonts = p.fonts;
+        for x in [10.0, 300.0] {
+            frame.set_location(x, 50.0);
+            frame.draw_on(fonts, Some(&mut p));
+        }
+        let drawn = drawn.borrow();
+        let column_of = |t: &str| drawn.iter().find(|(s, _)| s.starts_with(t)).map(|(_, x)| *x >= 300.0);
+        if keep {
+            assert_eq!(column_of("The heading"), Some(true), "{drawn:?}");
+            assert_eq!(column_of("its text 0"), Some(true), "{drawn:?}");
+        } else {
+            assert_eq!(column_of("The heading"), Some(false), "without, it ends the column: {drawn:?}");
+        }
+    }
+}
