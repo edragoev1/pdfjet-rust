@@ -167,6 +167,9 @@ pub struct TextFrame {
     // set_first_row_hangs: the frame's first row just under its top, off
     // the grid; and whether the open row is that row
     first_row_hangs: bool,
+    // set_empty_line_between_paragraphs: one empty line of the grid between
+    // paragraphs, true unless set
+    empty_line_between: bool,
     row_hangs: bool,
     pub x: f64,
     pub y: f64,
@@ -232,6 +235,7 @@ impl TextFrame {
             line_spacing: 1.0,
             paragraph_gap: None,
             first_row_hangs: false,
+            empty_line_between: true,
             row_hangs: false,
             x: 0.0,
             y: 0.0,
@@ -335,6 +339,16 @@ impl TextFrame {
     /// the grid.
     pub fn set_first_row_hangs(&mut self, hangs: bool) {
         self.first_row_hangs = hangs;
+    }
+
+    /// SetEmptyLineBetweenParagraphs: false puts the next paragraph on the
+    /// next line of the grid, as a wrapped line goes, so one paragraph break
+    /// is the next line and an empty paragraph the empty line, as in word
+    /// processors; the rows stay on the grid, so the lines of frames side by
+    /// side line up. True unless set: one empty line of the grid between
+    /// paragraphs. Rust only; no effect with set_paragraph_gap.
+    pub fn set_empty_line_between_paragraphs(&mut self, empty_line: bool) {
+        self.empty_line_between = empty_line;
     }
 
     /// The text line of the grid, found the first time: the frame's main
@@ -642,9 +656,10 @@ impl TextFrame {
             self.x_text = self.x;
             self.row_open = false;
             if !self.paragraphs[pi].lines.is_empty() {
-                // The next paragraph after an empty line of the grid, or
-                // after the gap: from the bottom of the grid's text to its top
-                self.next_index = self.row_index + 2;
+                // The next paragraph after an empty line of the grid, on the
+                // next line without it, or after the gap: from the bottom of
+                // the grid's text to its top
+                self.next_index = self.row_index + if self.empty_line_between { 2 } else { 1 };
                 if let Some(gap) = self.paragraph_gap {
                     let g = self.grid_ref();
                     let font = &fonts[g.font];

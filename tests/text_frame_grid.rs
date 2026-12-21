@@ -440,3 +440,40 @@ fn a_hanging_first_row_moves_with_its_size_and_the_rest_stay_on_the_grid() {
     let lines = (rows[0] - grid_first) / step;
     assert!((lines - lines.round()).abs() < 0.001 && lines >= 1.0, "{rows:?}");
 }
+
+/// set_empty_line_between_paragraphs(false) (Rust only, for PDFjet Write):
+/// the next paragraph on the next line of the grid, as a wrapped line, an
+/// empty paragraph the empty line, a larger heading on whole lines, and so
+/// every row on the grid at every line spacing
+#[test]
+fn without_the_empty_line_the_rows_stay_on_the_grid() {
+    let (mut pdf, font) = pdf();
+    for spacing in [1.0, 1.5, 2.0] {
+        let f = &pdf.fonts[font];
+        let step = (f.get_body_height(12.0) + f.get_line_gap(12.0)) * spacing;
+        let grid_first = 50.0 + f.get_ascent(12.0);
+        let mut frame = TextFrame::new(vec![
+            paragraph(TextLine::new(font, 12.0, "one")),
+            paragraph(TextLine::new(font, 12.0, "two")),
+            paragraph(TextLine::new(font, 12.0, "")),
+            paragraph(TextLine::new(font, 12.0, "four, after the empty line")),
+            paragraph(TextLine::new(font, 30.0, "Heading")),
+            paragraph(TextLine::new(font, 12.0, "under the heading")),
+        ]);
+        frame.set_width(400.0);
+        frame.set_line_spacing(spacing);
+        frame.set_empty_line_between_paragraphs(false);
+        let rows = baselines(&mut pdf, &mut frame, &[10.0]);
+        let lines: Vec<f64> = rows.iter().map(|y| (y - grid_first) / step).collect();
+        for l in &lines {
+            assert!((l - l.round()).abs() < 0.001, "{spacing}: off the grid {lines:?}");
+        }
+        let at: Vec<i64> = lines.iter().map(|l| l.round() as i64).collect();
+        // one, two, (the empty line), four: lines 0, 1, 3
+        assert_eq!(&at[..3], &[0, 1, 3], "{spacing}: {at:?}");
+        // The heading lower than the next line by whole lines, for its
+        // larger text; the text under it a line or two lower, for its descent
+        assert!(at[3] >= 5 && (1..=2).contains(&(at[4] - at[3])), "{spacing}: {at:?}");
+        assert_eq!(rows.len(), 5, "{spacing}: {rows:?}");
+    }
+}
