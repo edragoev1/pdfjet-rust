@@ -477,3 +477,48 @@ fn without_the_empty_line_the_rows_stay_on_the_grid() {
         assert_eq!(rows.len(), 5, "{spacing}: {rows:?}");
     }
 }
+
+fn heading(line: TextLine, tag: &str) -> Paragraph {
+    let mut p = paragraph(line);
+    p.structure_type = tag.into();
+    p
+}
+
+/// set_headings_with_their_text (Rust only, for PDFjet Write): an empty
+/// line of the grid above a heading, none at the top or after an empty
+/// paragraph, the text under it on the next line, a word a little larger
+/// on its line; every row on the grid
+#[test]
+fn headings_sit_with_their_text_on_the_grid() {
+    let (mut pdf, font) = pdf();
+    for spacing in [1.0, 1.15, 1.5, 2.0] {
+        let f = &pdf.fonts[font];
+        let step = (f.get_body_height(12.0) + f.get_line_gap(12.0)) * spacing;
+        let grid_first = 50.0 + f.get_ascent(12.0);
+        let mut slightly = paragraph(TextLine::new(font, 12.0, "text with "));
+        slightly.add(TextLine::new(font, 13.0, "a word a little larger"));
+        let mut frame = TextFrame::new(vec![
+            heading(TextLine::new(font, 13.0, "At the top"), "H3"),
+            paragraph(TextLine::new(font, 12.0, "the text of the paragraph")),
+            heading(TextLine::new(font, 16.0, "A heading"), "H2"),
+            paragraph(TextLine::new(font, 12.0, "its text, in the main size")),
+            paragraph(TextLine::new(font, 12.0, "")),
+            heading(TextLine::new(font, 13.0, "After an empty line"), "H3"),
+            slightly,
+            paragraph(TextLine::new(font, 12.0, "the last line, in the main size")),
+        ]);
+        frame.set_width(400.0);
+        frame.set_line_spacing(spacing);
+        frame.set_empty_line_between_paragraphs(false);
+        frame.set_headings_with_their_text(true);
+        let rows = baselines(&mut pdf, &mut frame, &[10.0]);
+        let lines: Vec<f64> = rows.iter().map(|y| (y - grid_first) / step).collect();
+        for l in &lines {
+            assert!((l - l.round()).abs() < 0.001, "{spacing}: off the grid {lines:?}");
+        }
+        let at: Vec<i64> = lines.iter().map(|l| l.round() as i64).collect();
+        // H3 at the top, its text; an empty line, H2, its text; the empty
+        // paragraph, H3 with no more; the larger word's row, the last
+        assert_eq!(at, vec![0, 1, 3, 4, 6, 7, 8], "{spacing}");
+    }
+}

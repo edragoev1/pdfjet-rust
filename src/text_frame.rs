@@ -125,6 +125,18 @@ impl Tokens {
 }
 
 /// The text of a row's part, the space after it, as a line's
+// A heading, as the structure type of its paragraph says: H1 to H6
+fn is_heading(p: &Paragraph) -> bool {
+    let t = p.structure_type.as_bytes();
+    t.len() == 2 && t[0] == b'H' && (b'1'..=b'6').contains(&t[1])
+}
+
+// A paragraph with no text but white space, as an empty line is (a word
+// processor's may hold a no-break space, to keep its line's height)
+fn is_empty_paragraph(p: &Paragraph) -> bool {
+    p.lines.iter().all(|l| l.text.chars().all(char::is_whitespace))
+}
+
 fn with_space(text: &[u32]) -> Vec<u32> {
     let mut t = Vec::with_capacity(text.len() + 1);
     t.extend_from_slice(text);
@@ -170,6 +182,10 @@ pub struct TextFrame {
     // set_empty_line_between_paragraphs: one empty line of the grid between
     // paragraphs, true unless set
     empty_line_between: bool,
+    // set_headings_with_their_text: an empty line of the grid above a
+    // heading, the text under it on the next, and larger text moving a row
+    // only past what the line has spare
+    headings_with_text: bool,
     row_hangs: bool,
     pub x: f64,
     pub y: f64,
@@ -236,6 +252,7 @@ impl TextFrame {
             paragraph_gap: None,
             first_row_hangs: false,
             empty_line_between: true,
+            headings_with_text: false,
             row_hangs: false,
             x: 0.0,
             y: 0.0,
@@ -351,6 +368,21 @@ impl TextFrame {
         self.empty_line_between = empty_line;
     }
 
+    /// SetHeadingsWithTheirText: true puts one empty line of the grid above
+    /// a heading (a paragraph of structure type H1 to H6), none at the top
+    /// of the frame or where an empty paragraph is already above it, and the
+    /// text under the heading on the next line, so a heading sits with the
+    /// text it heads. And a row of larger text, a heading's or a word's,
+    /// goes lower only for what its text needs past the room its line has
+    /// spare: what the line spacing adds, and 0.15 of the size of the
+    /// grid's text, of the room fonts keep for accents above their capitals
+    /// and below their descenders; so a word or a heading a little larger
+    /// keeps its line. The rows stay on the grid. False unless set. Rust
+    /// only, for PDFjet Write; no effect with set_paragraph_gap.
+    pub fn set_headings_with_their_text(&mut self, with_text: bool) {
+        self.headings_with_text = with_text;
+    }
+
     /// The text line of the grid, found the first time: the frame's main
     /// text, whose ascent below the top of the frame is the baseline of the
     /// grid's first line, and whose line advance the distance between its
@@ -394,8 +426,13 @@ impl TextFrame {
     /// linesFor: how many lines of the grid the extra height takes: none for
     /// none, and a whole line for a part of one; an extra within a thousandth
     /// of a line of whole lines takes those lines
-    fn lines_for(&self, fonts: &[Font], extra: f64) -> usize {
+    fn lines_for(&self, fonts: &[Font], mut extra: f64) -> usize {
         let step = self.line_advance(fonts, self.grid_ref());
+        if self.headings_with_text {
+            let g = self.grid_ref();
+            let body = fonts[g.font].get_body_height(g.font_size);
+            extra = f(extra - f(f(step - body).max(0.0) + f(0.15 * g.font_size)));
+        }
         if extra.is_nan() || extra <= 0.0 || step.is_nan() || step <= 0.0 {
             return 0;
         }
@@ -660,6 +697,15 @@ impl TextFrame {
                 // next line without it, or after the gap: from the bottom of
                 // the grid's text to its top
                 self.next_index = self.row_index + if self.empty_line_between { 2 } else { 1 };
+                // A heading after an empty line of its own, unless the
+                // paragraph before is empty, an empty line already
+                if self.headings_with_text
+                    && !self.empty_line_between
+                    && !is_empty_paragraph(&self.paragraphs[pi])
+                    && self.paragraphs.get(pi + 1).is_some_and(is_heading)
+                {
+                    self.next_index += 1;
+                }
                 if let Some(gap) = self.paragraph_gap {
                     let g = self.grid_ref();
                     let font = &fonts[g.font];
