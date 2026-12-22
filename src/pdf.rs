@@ -1,7 +1,8 @@
 //! The document: a PDF that is PDF/A-3a and PDF/UA-1 at once, its objects
 //! always in the same order. The bytes are
 //! written as they are made; the offsets of the objects kept for the
-//! cross-reference table.
+//! cross-reference table. Compressed, its structure elements are packed in
+//! object streams, and the cross-reference table is a stream too.
 
 use crate::fastfloat::{EARLIER_ERROR, format_float32, push_float32, writable_float32};
 use crate::font::{Font, FontId, f};
@@ -174,6 +175,12 @@ impl Out {
         Out { pieces: Vec::new(), current: Vec::with_capacity(PIECE), done: 0 }
     }
 
+    /// An Out that grows as it is written, for a few KB: the objects of an
+    /// object stream being filled
+    fn small() -> Out {
+        Out { pieces: Vec::new(), current: Vec::new(), done: 0 }
+    }
+
     #[inline]
     pub fn len(&self) -> usize {
         self.done + self.current.len()
@@ -249,11 +256,29 @@ pub fn joined(pieces: Pieces) -> Vec<u8> {
     out
 }
 
+/// The objects in an object stream (ISO 32000-1, 7.5.7) at most: as many
+/// as other writers put in one, so that a reader decompresses little to
+/// find one object
+const PACKED_PER_STREAM: usize = 200;
+
+/// The object stream being filled: the objects written so far, each its
+/// number and where it starts, and whether one is being written
+#[derive(Default)]
+struct Pack {
+    out: Option<Out>,
+    objects: Vec<(i64, usize)>,
+    in_object: bool,
+}
+
 /// What a page writes into: the bytes, the objects' numbers, the structure,
 /// the graphics states, the headings and the first failure
 pub struct Core {
     pub out: Out,
     obj_offsets: Vec<i64>,
+    /// Of each object packed, by its number less one: the number of its
+    /// object stream and its index there; 0 for an object not packed
+    packed: Vec<(i64, u32)>,
+    pack: Pack,
     pub elems: Elems,
     pub annots: Vec<Annotation>,
     states: HashMap<String, i64>,
@@ -438,6 +463,72 @@ impl Core {
         self.s(" 0 obj\n");
     }
 
+    /// A reserved object, an object with no stream, begun in the object
+    /// stream being filled when the PDF is compressed, else as any other
+    /// (begin_reserved_obj); ended with end_packed_obj. What is written
+    /// until then goes into the object stream, its strings not encrypted
+    /// on their own: the object stream is (7.6.1)
+    pub fn begin_packed_obj(&mut self, number: i64) {
+        if !self.compression {
+            self.begin_reserved_obj(number);
+            return;
+        }
+        debug_assert!(!self.pack.in_object, "an object begun in another");
+        let pack = self.pack.out.take().unwrap_or_else(Out::small);
+        let file = std::mem::replace(&mut self.out, pack);
+        self.pack.out = Some(file);
+        self.pack.objects.push((number, self.out.len()));
+        self.pack.in_object = true;
+    }
+
+    /// The end of an object begun with begin_packed_obj: the object stream
+    /// written when it is full
+    pub fn end_packed_obj(&mut self) {
+        if !self.pack.in_object {
+            self.end_obj();
+            return;
+        }
+        self.s("\n");
+        let file = self.pack.out.take().expect("the file's Out");
+        self.pack.out = Some(std::mem::replace(&mut self.out, file));
+        self.pack.in_object = false;
+        if self.pack.objects.len() >= PACKED_PER_STREAM {
+            self.write_object_stream();
+        }
+    }
+
+    /// The object stream being filled, written: its objects' numbers and
+    /// where each starts, then the objects, compressed (and encrypted when
+    /// the PDF is)
+    pub fn write_object_stream(&mut self) {
+        if self.pack.objects.is_empty() {
+            return;
+        }
+        let objects = std::mem::take(&mut self.pack.objects);
+        let data = joined(self.pack.out.take().map_or_else(Vec::new, Out::into_pieces));
+        let mut header = String::with_capacity(12 * objects.len());
+        for (number, offset) in &objects {
+            header += &format!("{number} {offset} ");
+        }
+        self.new_obj();
+        let stream = self.obj_number();
+        self.packed.resize(self.obj_offsets.len(), (0, 0));
+        for (i, (number, _)) in objects.iter().enumerate() {
+            self.packed[(number - 1) as usize] = (stream, i as u32);
+        }
+        self.s(&format!("<<\n/Type /ObjStm\n/N {}\n/First {}\n", objects.len(), header.len()));
+        let mut all = header.into_bytes();
+        all.extend_from_slice(&data);
+        self.stream(&all, true);
+        self.end_obj();
+    }
+
+    /// Whether any object is in an object stream: then the cross-reference
+    /// table is a stream
+    pub fn has_packed_objects(&self) -> bool {
+        self.packed.iter().any(|&(stream, _)| stream > 0)
+    }
+
     pub fn reserve_struct_tree_numbers(&mut self) {
         if self.struct_tree_root_number == 0 {
             self.struct_tree_root_number = self.reserve_obj_number();
@@ -460,7 +551,9 @@ impl Core {
     #[allow(unused_variables)]
     pub fn crypt<'a>(&self, data: &'a [u8]) -> Cow<'a, [u8]> {
         #[cfg(feature = "encryption")]
-        if let Some(key) = &self.file_key {
+        if let Some(key) = &self.file_key
+            && !self.pack.in_object
+        {
             return Cow::Owned(crate::encryption::encrypt(data, key));
         }
         Cow::Borrowed(data)
@@ -589,6 +682,8 @@ impl Pdf {
         let mut core = Core {
             out: Out::new(),
             obj_offsets: Vec::new(),
+            packed: Vec::new(),
+            pack: Pack::default(),
             elems: Elems::default(),
             annots: Vec::new(),
             states: HashMap::new(),
@@ -774,7 +869,7 @@ impl Pdf {
     }
 
     fn write_struct_element(&mut self, el: &StructElement) {
-        self.core.begin_reserved_obj(el.obj_number);
+        self.core.begin_packed_obj(el.obj_number);
         for (role, _) in ROLE_MAP {
             if el.structure == *role {
                 self.roles.insert(role.to_string());
@@ -868,7 +963,7 @@ impl Pdf {
             c.s("\n");
         }
         c.s(">>\n");
-        c.end_obj();
+        c.end_packed_obj();
     }
 
     /// Complete: the rest of the document, and its bytes
@@ -910,6 +1005,7 @@ impl Pdf {
         let struct_tree_root = self.add_struct_tree_root_object();
         self.add_nums_parent_tree();
         self.add_struct_document_object(struct_tree_root);
+        self.core.write_object_stream();
         let mut outlines = 0;
         if !self.core.headings.is_empty() {
             let list = bookmarks_of_headings(&self.core.headings, &self.pages);
@@ -920,8 +1016,12 @@ impl Pdf {
         }
         let info = self.add_info_object();
         let root = self.add_root_object(struct_tree_root, outlines);
-        let trailer = self.trailer_of(info, root)?;
-        self.core.s(&trailer);
+        if self.core.has_packed_objects() {
+            self.add_xref_stream(info, root);
+        } else {
+            let trailer = self.trailer_of(info, root)?;
+            self.core.s(&trailer);
+        }
         Ok(self.core.out.into_pieces())
     }
 
@@ -1323,7 +1423,57 @@ impl Pdf {
         format!("/AF [{}]\n/Names <</EmbeddedFiles <</Names [{names}]>>>>\n", af.join(" "))
     }
 
+    /// The cross-reference stream (7.5.8), last: of each object where it
+    /// starts, or its object stream and its index there, in as few bytes
+    /// as the largest of them needs; the trailer's entries in its
+    /// dictionary. Not encrypted (7.6.1)
+    fn add_xref_stream(&mut self, info: i64, root: i64) {
+        let c = &mut self.core;
+        c.new_obj();
+        let number = c.obj_number();
+        let start = c.obj_offsets[(number - 1) as usize];
+        let largest = c.obj_offsets.iter().copied().chain(c.packed.iter().map(|p| p.0)).max().unwrap_or(0).max(0);
+        let width = (8 - (largest as u64).leading_zeros() as usize / 8).max(1);
+        // Each row after a byte of PNG's Up predictor, the difference from
+        // the row above: offsets that grow a little each row compress well
+        let columns = width + 3;
+        let mut rows = Vec::with_capacity((c.obj_offsets.len() + 1) * (columns + 1));
+        let mut above = vec![0u8; columns];
+        let mut row = |kind: u8, field: u64, last: u16| {
+            let mut r = [0u8; 11];
+            r[0] = kind;
+            r[1..1 + width].copy_from_slice(&field.to_be_bytes()[8 - width..]);
+            r[1 + width..columns].copy_from_slice(&last.to_be_bytes());
+            rows.push(2);
+            for i in 0..columns {
+                rows.push(r[i].wrapping_sub(above[i]));
+            }
+            above.copy_from_slice(&r[..columns]);
+        };
+        row(0, 0, 65535);
+        for (i, &offset) in c.obj_offsets.iter().enumerate() {
+            match c.packed.get(i) {
+                Some(&(stream, index)) if stream > 0 => row(2, stream as u64, index as u16),
+                _ if offset < 0 => row(0, 0, 65535),
+                _ => row(1, offset as u64, 0),
+            }
+        }
+        let data = deflate(&rows);
+        let encrypt = if c.file_key.is_some() { format!("/Encrypt {} 0 R\n", c.encryption_obj) } else { String::new() };
+        let uuid = &self.uuid;
+        c.s(&format!(
+            "<<\n/Type /XRef\n/Size {}\n/W [1 {width} 2]\n/ID[<{uuid}><{uuid}>]\n{encrypt}/Info {info} 0 R\n/Root {root} 0 R\n/Filter /FlateDecode\n/DecodeParms <</Columns {columns} /Predictor 12>>\n/Length {}\n>>\nstream\n",
+            number + 1,
+            data.len()
+        ));
+        c.bytes_owned(data);
+        c.s("\nendstream\nendobj\nstartxref\n");
+        c.integer(start);
+        c.s("\n%%EOF\n");
+    }
+
     pub(crate) fn trailer_of(&self, info: i64, root: i64) -> Result<String, String> {
+        debug_assert!(!self.core.has_packed_objects(), "packed objects need the cross-reference stream");
         // 20 bytes a line, made on the stack: a line for every object
         let mut t = String::with_capacity(64 + 20 * self.core.obj_offsets.len() + 160);
         t += &format!("xref\n0 {}\n0000000000 65535 f \n", root + 1);
