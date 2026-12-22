@@ -181,6 +181,18 @@ impl Out {
         Out { pieces: Vec::new(), current: Vec::new(), done: 0 }
     }
 
+    /// The bytes appended to `to`, and the Out emptied, keeping its memory
+    /// for the next object stream: into_pieces would make a piece of 256 KB
+    /// for each (18 of them, 4.6 MB, for a table of 3,000 cells)
+    fn drain_into(&mut self, to: &mut Vec<u8>) {
+        for p in self.pieces.drain(..) {
+            to.extend_from_slice(&p);
+        }
+        to.extend_from_slice(&self.current);
+        self.current.clear();
+        self.done = 0;
+    }
+
     #[inline]
     pub fn len(&self) -> usize {
         self.done + self.current.len()
@@ -505,10 +517,14 @@ impl Core {
             return;
         }
         let objects = std::mem::take(&mut self.pack.objects);
-        let data = joined(self.pack.out.take().map_or_else(Vec::new, Out::into_pieces));
         let mut header = String::with_capacity(12 * objects.len());
         for (number, offset) in &objects {
             header += &format!("{number} {offset} ");
+        }
+        let mut all = Vec::with_capacity(header.len() + self.pack.out.as_ref().map_or(0, Out::len));
+        all.extend_from_slice(header.as_bytes());
+        if let Some(pack) = &mut self.pack.out {
+            pack.drain_into(&mut all);
         }
         self.new_obj();
         let stream = self.obj_number();
@@ -517,8 +533,6 @@ impl Core {
             self.packed[(number - 1) as usize] = (stream, i as u32);
         }
         self.s(&format!("<<\n/Type /ObjStm\n/N {}\n/First {}\n", objects.len(), header.len()));
-        let mut all = header.into_bytes();
-        all.extend_from_slice(&data);
         self.stream(&all, true);
         self.end_obj();
     }
