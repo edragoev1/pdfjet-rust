@@ -207,6 +207,50 @@ start below it. Each page is written to the PDF when the next one is
 added, so draw on a page before you add the next. The classes run in Node
 and in Cloudflare Workers.
 
+Text longer than a page goes in a `TextFrame` of `Paragraph`s: each
+`drawOn` draws as much as fits its height, and the next, on a new page,
+goes on from there while `hasMoreText()`. A page's footer is a `TextLine`
+marked `StructElem.ARTIFACT`, which a screen reader skips. A `Table` that
+runs over pages writes its own footer, as a `BigTable` does, with
+`setFooter`:
+
+```ts
+import { PDF, Font, Page, TextLine, Paragraph, TextFrame, Table, Cell, Border, StructElem } from "@pdfjet/core/draw";
+import { writeFile } from "node:fs/promises";
+
+const pdf = await PDF.create({ title: "Terms of service", language: "en-US" });
+const text = new Font(pdf, "Plex Sans", { size: 10 });
+const bold = new Font(pdf, "Plex Sans", { weight: 600, size: 16 });
+
+const paragraphs = [new Paragraph(new TextLine(bold, "Terms of service")).setStructureType(StructElem.H1)];
+const words = "The terms of this section, in plain words. ".repeat(8);
+for (let i = 1; i <= 40; i++) {
+  paragraphs.push(new Paragraph(new TextLine(text, `${i}. ${words}`)));
+}
+const frame = new TextFrame(paragraphs).setWidth(512).setParagraphGap(6);
+let n = 0;
+while (frame.hasMoreText()) {
+  const page = new Page(pdf);
+  frame.setLocation(50, 50).setHeight(692).drawOn(page);
+  const footer = new TextLine(text, `Page ${++n}`).setStructureType(StructElem.ARTIFACT);
+  footer.setLocation((612 - footer.getWidth()) / 2, 762).drawOn(page);
+}
+
+const cell = (s: string) => new Cell(text, s).setBorders(false).setBorder(Border.BOTTOM, true).setBorderWidth(0.5);
+const rows = Array.from({ length: 200 }, (_, i) => [cell(`Clause ${i + 1}`), cell("Agreed")]);
+new Table()
+  .setTableData([[cell("Clause"), cell("State")], ...rows])
+  .setColumnWidth(0, 300).setColumnWidth(1, 212)
+  .setLocation(50, 50).setBottomMargin(50)
+  .setFooter("Page {page} of {pages}").setFooterOffset(30)
+  .drawOn(new Page(pdf));
+
+await writeFile("terms.pdf", pdf.complete());
+```
+
+A `Table`'s cells set alike share their style, which goes into the PDF
+engine once, so a table of thousands of cells is quick to draw.
+
 The builder and the JSON document lay the pages out for you; the classes let
 you place each thing yourself. Use whichever suits the document.
 
