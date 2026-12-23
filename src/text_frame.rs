@@ -394,7 +394,9 @@ impl TextFrame {
     /// spare: what the line spacing adds, and 0.15 of the size of the
     /// grid's text, of the room fonts keep for accents above their capitals
     /// and below their descenders; so a word or a heading a little larger
-    /// keeps its line. The rows stay on the grid. False unless set. Rust
+    /// keeps its line. A row of text all smaller than the grid's rises less,
+    /// and the larger text of the row above has that room too. The rows stay
+    /// on the grid. False unless set. Rust
     /// only, for PDFjet Write; no effect with set_paragraph_gap.
     pub fn set_headings_with_their_text(&mut self, with_text: bool) {
         self.headings_with_text = with_text;
@@ -433,8 +435,11 @@ impl TextFrame {
     /// extra.
     fn place_for(&self, fonts: &[Font], above: f64) -> (usize, f64) {
         let extra = f(self.row_below + above);
-        if self.paragraph_gap.is_some() || self.row_hangs {
+        if self.paragraph_gap.is_some() {
             return (self.row_base, f(self.row_shift + extra));
+        }
+        if self.row_hangs {
+            return (self.row_base, f(self.row_shift + extra.max(0.0)));
         }
         let room = f(f(f(self.row_empty as f64) * self.line_advance(fonts, self.grid_ref())) / 2.0);
         (self.row_base + self.lines_for(fonts, f(extra - room)), self.row_shift)
@@ -459,7 +464,9 @@ impl TextFrame {
     /// extraAbove: how far the text line rises above the ascent of the
     /// grid's text, when it is larger than that text; text of the grid's
     /// size or smaller, inline code or a word in another font, never moves a
-    /// row. With set_paragraph_gap, whose rows are off the grid, it is the
+    /// row. With set_headings_with_their_text, smaller text is less than 0,
+    /// what it rises less, which the larger text of the row before may take.
+    /// With set_paragraph_gap, whose rows are off the grid, it is the
     /// difference of the two ascents for any text, less than 0 for text that
     /// rises less: the gap is from the text itself, in any font and size
     fn extra_above(&self, fonts: &[Font], line: &TextLine) -> f64 {
@@ -467,10 +474,14 @@ impl TextFrame {
         if self.paragraph_gap.is_some() {
             return f(fonts[line.font].get_ascent(line.font_size) - fonts[g.font].get_ascent(g.font_size));
         }
+        let extra = f(fonts[line.font].get_ascent(line.font_size) - fonts[g.font].get_ascent(g.font_size));
+        if self.headings_with_text && line.font_size < g.font_size {
+            return extra.min(0.0);
+        }
         if line.font_size <= g.font_size {
             return 0.0;
         }
-        f(fonts[line.font].get_ascent(line.font_size) - fonts[g.font].get_ascent(g.font_size)).max(0.0)
+        extra.max(0.0)
     }
 
     /// extraBelow: how far the text line reaches below the descent of the

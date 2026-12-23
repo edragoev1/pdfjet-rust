@@ -523,6 +523,48 @@ fn headings_sit_with_their_text_on_the_grid() {
     }
 }
 
+/// With set_headings_with_their_text, a row of text smaller than the grid's
+/// under larger text takes no line more when its own height fits (Write's
+/// page of 23 December 2026: 32, 12 and 20 points); one of the grid's size,
+/// or with a word of it, still does, and so does the frame without it. A
+/// first row of smaller text hangs no higher than it did.
+#[test]
+fn smaller_text_under_larger_takes_no_line_it_does_not_need() {
+    let (mut pdf, font) = pdf();
+    let f = &pdf.fonts[font];
+    let step = f.get_body_height(20.0) + f.get_line_gap(20.0);
+    let grid_first = 50.0 + f.get_ascent(20.0);
+    let mut lines_under = |sizes: &[f64], large: f64, on: bool| -> i64 {
+        let mut under = paragraph(TextLine::new(font, sizes[0], "under"));
+        for size in &sizes[1..] {
+            under.add(TextLine::new(font, *size, "it"));
+        }
+        let mut frame = TextFrame::new(vec![
+            paragraph(TextLine::new(font, 12.0, "small")),
+            paragraph(TextLine::new(font, large, "Large")),
+            under,
+            paragraph(TextLine::new(font, 20.0, "Most of the text, the grid's")),
+        ]);
+        frame.set_width(400.0);
+        frame.set_first_row_hangs(true);
+        frame.set_empty_line_between_paragraphs(false);
+        frame.set_headings_with_their_text(on);
+        let rows = baselines(&mut pdf, &mut frame, &[10.0]);
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        let at: Vec<f64> = rows.iter().map(|y| (y - grid_first) / step).collect();
+        assert!(at.iter().all(|l| (l - l.round()).abs() < 0.001), "off the grid {at:?}");
+        assert_eq!(at[0].round(), 0.0, "the first row: {at:?}");
+        assert_eq!((at[3] - at[2]).round(), 1.0, "the row after: {at:?}");
+        (at[2] - at[1]).round() as i64
+    };
+    assert_eq!(lines_under(&[12.0], 32.0, true), 1, "12 under 32");
+    assert_eq!(lines_under(&[20.0], 32.0, true), 2, "20 under 32");
+    assert_eq!(lines_under(&[12.0, 20.0], 32.0, true), 2, "12 and 20 under 32");
+    assert_eq!(lines_under(&[12.0], 32.0, false), 2, "without the setting");
+    // Text so large that 12 points do not fit under it on the next line
+    assert_eq!(lines_under(&[12.0], 72.0, true), 2, "12 under 72");
+}
+
 /// With set_headings_with_their_text, a heading that would be the last
 /// row of a column goes on in the next with the first line of its text
 #[test]
