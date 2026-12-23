@@ -581,8 +581,6 @@ export class TextFrame {
             throw new TypeError("TextFrame: an array of Paragraphs");
         }
         this.#paragraphs = paragraphs;
-        this.#pdf = paragraphs.flatMap((p) => p.fonts)[0]?.pdf;
-        this.#more = paragraphs.some((p) => p.fonts.length > 0);
     }
     setLocation(x, y) {
         this.#o.x = x;
@@ -615,10 +613,18 @@ export class TextFrame {
         return this;
     }
     #draw(page, skip) {
+        // Its paragraphs read at its first drawOn or skip, with the lines
+        // they have then (23 December 2026: read when it was made, a frame
+        // of paragraphs given their lines after it drew nothing)
+        if (this.#id === null) {
+            const fonts = this.#paragraphs.flatMap((p) => p.fonts);
+            this.#pdf = fonts[0]?.pdf;
+            this.#more = fonts.length > 0;
+            if (this.#more) own(this.#pdf, "TextFrame", ...fonts);
+        }
         if (!this.#more) return [this.#o.x, this.#o.y];
         const op = { op: "textFrame", ...this.#o, skip };
         if (this.#id === null) {
-            own(this.#pdf, "TextFrame", ...this.#paragraphs.flatMap((p) => p.fonts));
             op.paragraphs = this.#paragraphs.map((p) => p.data);
         } else {
             op.frame = this.#id;
@@ -646,8 +652,9 @@ export class TextFrame {
     getTextBottom() {
         return this.#bottom;
     }
+    /** Whether it has text not drawn yet: before its first drawOn, whether its paragraphs have any */
     hasMoreText() {
-        return this.#more;
+        return this.#id === null ? this.#paragraphs.some((p) => p.fonts.length > 0) : this.#more;
     }
 }
 
@@ -1370,14 +1377,17 @@ export class Table {
     }
     /**
      * The footer of each of its pages, centered at its bottom, "{page}" and "{pages}" their number and count, as a
-     * BigTable's, in the font given: none unless set; null or "" for none
+     * BigTable's: in the font given, or the font of its header's first cell; none unless set; null or "" for none
      */
     setFooter(text, font = null) {
         if (!text) {
             this.#footer = null;
             return this;
         }
-        this.#footer = { ...this.#footer, text, font: fontOf(font, "setFooter") };
+        // The font given, or the one set before; the header's at drawOn unless
+        // either is
+        const before = this.#footer?.font ?? null;
+        this.#footer = { ...this.#footer, text, font: font == null ? before : fontOf(font, "setFooter") };
         return this;
     }
     /** The size of the footer's text, the size of its font unless set */
@@ -1395,7 +1405,10 @@ export class Table {
      * takes: its right and its bottom, [x, y], on the last of getPages()
      */
     drawOn(page, pageSize = null) {
-        const footer = this.#footer?.text ? this.#footer : null;
+        const footer = this.#footer?.text
+            ? { ...this.#footer, font: this.#footer.font ?? this.#rows[0]?.[0]?.fonts[0] }
+            : null;
+        if (footer && !footer.font) throw new TypeError("setFooter: a Font, for a table with no rows");
         own(page, "Table", ...this.#styleFonts, ...this.#rows.flatMap((row) => row.flatMap((c) => c.fonts)),
             footer?.font);
         // Each style once, and each cell its style's number and its text

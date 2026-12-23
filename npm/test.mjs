@@ -805,7 +805,8 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         const heading = new draw.Paragraph(new TextLine(font, "A heading", { fontSize: 16 }))
             .setStructureType(StructElem.H2);
         const body = Array.from({ length: 40 }, (_, i) =>
-            new draw.Paragraph(new TextLine(font, `Paragraph ${i + 1}: ${"words that wrap in the frame. ".repeat(6)}`)));
+            new draw.Paragraph(new TextLine(font, `Paragraph ${i + 1}: ${"words that wrap in the frame. ".repeat(6)}`)),
+        );
         const frame = new draw.TextFrame([heading, ...body]).setWidth(300).setParagraphGap(6);
         let framePages = 0;
         while (frame.hasMoreText()) {
@@ -829,6 +830,33 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         framePages > 1 && n > 1 && text.includes(`Page ${n} of ${n}`) && text.includes("Row 120")
             ? pass(`${name}: ${framePages} pages of text, ${n} of the table`)
             : fail(name, `${framePages} pages of text, ${n} of the table`);
+        verapdf(name, file);
+    }
+    {
+        // The review of 23 December 2026: a Table's footer with no font
+        // given is in its header's font, and keeps the font set before; a
+        // TextFrame reads its paragraphs at its first drawOn, with the lines
+        // they have then
+        const doc = await PDF.create({ title: "Reviewed 23 December", language: "en" });
+        const font = new Font(doc, "Plex Sans", { size: 10 });
+        const rows = Array.from({ length: 100 }, (_, i) => [new draw.Cell(font, `Row ${i + 1}`)]);
+        const table = new draw.Table().setTableData([[new draw.Cell(font, "Name")], ...rows])
+            .setLocation(50, 50).setBottomMargin(50).setFooter("Page {page} of {pages}");
+        table.setFooter("Sheet {page} of {pages}");
+        table.drawOn(new Page(doc));
+        const late = new draw.Paragraph();
+        const frame = new draw.TextFrame([late]).setWidth(300).setLocation(50, 50);
+        late.add(new TextLine(font, "Added after the frame was made."));
+        const more = frame.hasMoreText();
+        frame.drawOn(new Page(doc));
+        const file = path.join(work, "reviewed-23.pdf");
+        fs.writeFileSync(file, doc.complete());
+        const pages = table.getPages().length;
+        const text = execFileSync("pdftotext", [file, "-"], { encoding: "utf8" });
+        const name = "draw: a Table's footer in its header's font, a frame's lines added late";
+        more && text.includes(`Sheet 1 of ${pages}`) && text.includes("Added after the frame was made.")
+            ? pass(name)
+            : fail(name, `more ${more}, the text: ${text.slice(0, 200)}`);
         verapdf(name, file);
     }
     {
@@ -1040,6 +1068,10 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
             const c = (visible) => new draw.Cell(font, "A").setBorder(draw.Border.TOP, visible);
             new draw.Table().setTableData([[c(true)], [c("yes")]]).drawOn(page);
         }, "borders");
+        refusedDraw("a TextFrame's paragraph as an Artifact", () => {
+            new draw.TextFrame([new draw.Paragraph(new TextLine(font, "Page 1")).setStructureType(StructElem.ARTIFACT)])
+                .drawOn(page);
+        }, "not an Artifact");
         refusedDraw("a table with an empty row", () => {
             new draw.Table().setTableData([[new draw.Cell(font, "A")], []]).drawOn(page);
         }, "each row as many cells as the header");

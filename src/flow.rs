@@ -1897,7 +1897,17 @@ impl<'a> Flow<'a> {
             }
         };
         let w = f(points("width")?.map_or(width, |w| w.min(width)));
-        let h = f(points("height")?.unwrap_or(0.75 * w));
+        // No taller than a page's room: three quarters of the width unless
+        // given, at most the room (23 December 2026: on a landscape page the
+        // chart ran over the bottom margin, and a height given off the page)
+        let room = f(self.bottom() - self.top());
+        let h = match points("height")? {
+            Some(h) if h > room => {
+                return Err(format!("{path}.height: {h} points, taller than a page's room, {room}"));
+            }
+            Some(h) => f(h),
+            None => f((0.75 * w).min(room)),
+        };
         let regular = self.face(pdf, &Look { bold: false, italic: false, ..self.body.clone() })?;
         let bold = self.face(pdf, &Look { bold: true, italic: false, ..self.body.clone() })?;
         let fonts =

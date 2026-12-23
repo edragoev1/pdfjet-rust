@@ -359,3 +359,20 @@ fn cells_of_a_style_sent_once_draw_as_cells_sent_whole() {
         s.call(&json!({"op": "table", "page": page, "styles": [{"font": font}], "rows": [[[1, "A"]]]})).unwrap_err();
     assert!(e.contains("[style, text]"), "{e}");
 }
+
+#[test]
+fn a_text_frames_paragraph_is_not_an_artifact() {
+    // A paragraph is an element of the structure, which an artifact is not:
+    // refused, as a line of it, with what to draw instead
+    let (mut s, font, page) = one_page();
+    let line = json!({"font": font, "size": 10, "text": "Page 1"});
+    for paragraph in [
+        json!({"lines": [line], "structureType": "Artifact"}),
+        json!({"lines": [{"font": font, "size": 10, "text": "Page 1", "structureType": "Artifact"}]}),
+    ] {
+        let e = s.call(&json!({"op": "textFrame", "page": page, "paragraphs": [paragraph]})).unwrap_err();
+        assert!(e.contains("not an Artifact"), "{e}");
+    }
+    s.call(&json!({"op": "textFrame", "page": page, "paragraphs": [{"lines": [line]}]})).unwrap();
+    assert!(pdfjet::pdf_reader::read_pdf(&joined(s.complete().unwrap())).is_ok());
+}

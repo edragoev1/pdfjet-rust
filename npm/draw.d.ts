@@ -261,6 +261,7 @@ export declare class TextFrame {
     skip(): XY;
     /** The bottom of the text drawn, or skipped, last */
     getTextBottom(): number;
+    /** Whether it has text not drawn yet: before its first drawOn, whether its paragraphs have any */
     hasMoreText(): boolean;
 }
 
@@ -488,9 +489,9 @@ export declare class Table {
     setHeaderRowStyle(font: Font, textColor: ColorValue, backgroundColor: ColorValue): this;
     /**
      * The footer of each of its pages, centered at its bottom, "{page}" and "{pages}" their number and count, as a
-     * BigTable's, in the font given: none unless set; null or "" for none
+     * BigTable's: in the font given, or the font of its header's first cell; none unless set; null or "" for none
      */
-    setFooter(text: string | null, font?: Font): this;
+    setFooter(text: string | null, font?: Font | null): this;
     /** The size of the footer's text, the size of its font unless set */
     setFooterFontSize(size: number): this;
     /** The distance from the bottom of the page to the footer's baseline, the font's ascent unless set */

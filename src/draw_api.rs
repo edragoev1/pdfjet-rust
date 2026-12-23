@@ -809,10 +809,26 @@ impl Session {
                 let mut paragraphs = Vec::new();
                 for p in op.get("paragraphs").and_then(Value::as_array).ok_or_else(bad)? {
                     let mut paragraph = Paragraph::new();
+                    // A frame's text is content, each paragraph an element of
+                    // the structure: an artifact, a footer, is a TextLine
+                    // (23 December 2026: a paragraph of the type Artifact was
+                    // an element of it, which PDF/UA has not)
+                    let artifact = || {
+                        "structureType: a TextFrame's text is content, not an Artifact; draw a page's footer \
+                                       as a TextLine"
+                            .to_string()
+                    };
                     for line in p.get("lines").and_then(Value::as_array).ok_or_else(bad)? {
-                        paragraph.add(self.line_of(line)?);
+                        let line = self.line_of(line)?;
+                        if line.structure_type == "Artifact" {
+                            return Err(artifact());
+                        }
+                        paragraph.add(line);
                     }
                     let structure = text(p, "structureType")?;
+                    if structure == "Artifact" {
+                        return Err(artifact());
+                    }
                     if !structure.is_empty() {
                         paragraph.set_structure_type(structure);
                     }
