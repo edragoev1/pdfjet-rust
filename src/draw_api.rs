@@ -18,7 +18,9 @@ use crate::color_names::color_of;
 use crate::editor::Edits;
 use crate::font::{FontId, f};
 use crate::image::Image;
+use crate::markdown::detached;
 use crate::page::{BUTT, MITER_JOIN, Point, TRANSPARENT, color_to_rgb};
+use crate::paragraph::{Paragraph, ParagraphAlignment};
 use crate::path::{Path, dash_pattern};
 use crate::pdf::{Compliance, Pdf, PdfOptions, Pieces};
 use crate::qrcode::{LEVEL_H, LEVEL_L, LEVEL_M, LEVEL_Q, draw_qr_code_in, qr_modules};
@@ -27,6 +29,7 @@ use crate::svg::draw_svg_on;
 use crate::svg_image::{SvgImage, decode_svg};
 use crate::table::{ALL, BOTTOM, Cell, CellAlignment, FOOTER, LEFT, RIGHT, Side, TOP, Table};
 use crate::text_block::{Alignment, TextBlock};
+use crate::text_frame::TextFrame;
 use crate::text_line::TextLine;
 
 /// A built-in face's bytes by its name (builtin_faces), or None
@@ -42,6 +45,9 @@ pub struct Session {
     built_in: HashMap<String, FontId>,
     images: Vec<Image>,
     svgs: Vec<SvgImage>,
+    /// The TextFrames, each drawn on as many pages as its text takes, a
+    /// drawOn at a time, from where the one before stopped
+    frames: Vec<TextFrame>,
 }
 
 /// The value of a key: a number, or the default without it
@@ -146,7 +152,15 @@ impl Session {
         pdf.set_title(text(options, "title")?);
         let language = text(options, "language")?;
         pdf.set_language(if language.is_empty() { "en-US" } else { language });
-        Ok(Session { pdf, edits, faces, built_in: HashMap::new(), images: Vec::new(), svgs: Vec::new() })
+        Ok(Session {
+            pdf,
+            edits,
+            faces,
+            built_in: HashMap::new(),
+            images: Vec::new(),
+            svgs: Vec::new(),
+            frames: Vec::new(),
+        })
     }
 
     /// A font of the bytes given, an .otf or a .ttf: its number. Each is a
@@ -347,6 +361,7 @@ impl Session {
             "pages" | "rotation" | "info" => self.edit(op),
             "textLine" => self.text_line(op),
             "textBlock" => self.text_block(op),
+            "textFrame" => self.text_frame(op),
             "bigTable" if self.edits.is_some() => {
                 Err("A BigTable makes pages of its own, which a PDF that edits others cannot take yet.".into())
             }
@@ -624,12 +639,35 @@ impl Session {
         table.set_bottom_margin(num(op, "bottomMargin", 0.0)?);
         let (w, h) = (self.pdf.pages[page].width, self.pdf.pages[page].height);
         let size = (num(op, "pageWidth", w)?, num(op, "pageHeight", h)?);
+        // The footer of each of its pages, as a BigTable's: drawn before the
+        // pages are added, which writes them (22 December 2026: a footer
+        // drawn on its pages after drawOn found them written)
+        let footer = match op.get("footer").filter(|v| !v.is_null()) {
+            None => None,
+            Some(footer) => {
+                let text = footer.get("text").and_then(Value::as_str).ok_or("footer.text: a string")?;
+                let font = self.font_of(footer)?;
+                let size = num(footer, "size", 12.0)?;
+                let offset = num(footer, "offset", self.pdf.fonts[font].get_ascent(size))?;
+                Some((text.to_string(), font, size, offset, color(footer, "color", 0)?))
+            }
+        };
         // The page given drawn on detached, with the pages after it, and
         // added back: its number, the id the table draws it with, is the
         // one it had (table.rs, detached)
         let first = self.pdf.pages.pop().expect("the page given");
         let mut pages = vec![first];
         let drawn = table.draw_on_pages_from(&mut self.pdf, &mut pages, 0, size);
+        if let (Ok(_), Some((text, font, size, offset, color))) = (&drawn, footer) {
+            let count = pages.len();
+            for i in 0..count {
+                let text = text.replace("{page}", &(i + 1).to_string()).replace("{pages}", &count.to_string());
+                let mut line = TextLine::new(font, size, &text);
+                line.set_text_color(color);
+                line.set_decoration_color(color);
+                line.draw_as_footer(&mut detached(&mut self.pdf, &mut pages, i), offset);
+            }
+        }
         let mut pages = pages.into_iter();
         self.pdf.pages.extend(pages.next());
         let mut ids = vec![page];
@@ -651,6 +689,12 @@ impl Session {
         cell.set_text_color(color(c, "color", 0)?);
         cell.set_background_color(color(c, "backgroundColor", TRANSPARENT)?);
         cell.alignment = alignment(c)?;
+        if c.get("borderWidth").is_some_and(|v| !v.is_null()) {
+            cell.border_width = num(c, "borderWidth", 0.0)?;
+        }
+        if c.get("borderColor").is_some_and(|v| !v.is_null()) {
+            cell.border_color = color(c, "borderColor", 0)?;
+        }
         for border in c.get("borders").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
             let bad = || "borders: [side, visible], side top, bottom, left, right or all".to_string();
             let side = match border.get(0).and_then(Value::as_str) {
@@ -725,6 +769,79 @@ impl Session {
 
     fn text_line(&mut self, op: &Value) -> Result<Value, String> {
         let page = self.page_of(op)?;
+        let line = self.line_of(op)?;
+        let width = line.get_width(&self.pdf.fonts);
+        let (x, y) = (line.x, line.y);
+        line.draw_on(&mut self.pdf.page(page));
+        Ok(json!({"x": f(x + width), "y": y}))
+    }
+
+    /// A TextFrame drawn on a page from where its last drawOn stopped, or
+    /// skipped past what fits with "skip": the paragraphs, each of text
+    /// lines, the first time, then its number, "frame"; its location, width
+    /// and height (0, as tall as its text) each time. Where it ended, the
+    /// bottom of its text, and whether it has more
+    fn text_frame(&mut self, op: &Value) -> Result<Value, String> {
+        let id = match op.get("frame") {
+            Some(v) if !v.is_null() => {
+                let id = v.as_u64().map(|n| n as usize).filter(|&n| n < self.frames.len());
+                id.ok_or("frame: not a TextFrame of this PDF")?
+            }
+            _ => {
+                let bad = || "paragraphs: an array of paragraphs, each of text lines".to_string();
+                let mut paragraphs = Vec::new();
+                for p in op.get("paragraphs").and_then(Value::as_array).ok_or_else(bad)? {
+                    let mut paragraph = Paragraph::new();
+                    for line in p.get("lines").and_then(Value::as_array).ok_or_else(bad)? {
+                        paragraph.add(self.line_of(line)?);
+                    }
+                    let structure = text(p, "structureType")?;
+                    if !structure.is_empty() {
+                        paragraph.set_structure_type(structure);
+                    }
+                    match text(p, "alignment")? {
+                        "" => {}
+                        "left" => paragraph.set_text_alignment(ParagraphAlignment::Left),
+                        "center" => paragraph.set_text_alignment(ParagraphAlignment::Center),
+                        "right" => paragraph.set_text_alignment(ParagraphAlignment::Right),
+                        "justify" => paragraph.set_text_alignment(ParagraphAlignment::Justify),
+                        other => return Err(format!("alignment: left, center, right or justify, not {other:?}")),
+                    }
+                    paragraphs.push(paragraph);
+                }
+                let mut frame = TextFrame::new(paragraphs);
+                if op.get("lineSpacing").is_some_and(|v| !v.is_null()) {
+                    frame.set_line_spacing(num(op, "lineSpacing", 1.0)?);
+                }
+                if op.get("paragraphGap").is_some_and(|v| !v.is_null()) {
+                    frame.set_paragraph_gap(num(op, "paragraphGap", 0.0)?);
+                }
+                self.frames.push(frame);
+                self.frames.len() - 1
+            }
+        };
+        let skip = flag(op, "skip")?;
+        let page = if skip { None } else { Some(self.page_of(op)?) };
+        let (x, y) = (num(op, "x", 0.0)?, num(op, "y", 0.0)?);
+        let (w, h) = (num(op, "width", 500.0)?, num(op, "height", 0.0)?);
+        let frame = &mut self.frames[id];
+        frame.set_location(x, y);
+        frame.set_width(w);
+        frame.set_height(h);
+        let (x, y) = match page {
+            None => frame.skip(&self.pdf.fonts),
+            Some(page) => {
+                let mut p = self.pdf.page(page);
+                let fonts = p.fonts;
+                frame.draw_on(fonts, Some(&mut p))
+            }
+        };
+        let (bottom, more) = (frame.get_text_bottom(), frame.has_more_text());
+        Ok(json!({"frame": id, "x": x, "y": y, "bottom": bottom, "more": more}))
+    }
+
+    /// A TextLine of the op's font, size, text and settings
+    fn line_of(&self, op: &Value) -> Result<TextLine, String> {
         let font = self.font_of(op)?;
         let mut line = TextLine::new(font, num(op, "size", 12.0)?, text(op, "text")?);
         line.set_location(num(op, "x", 0.0)?, num(op, "y", 0.0)?);
@@ -745,10 +862,7 @@ impl Session {
         if let Some(colors) = highlight(op)? {
             line.set_highlight_colors(colors);
         }
-        let width = line.get_width(&self.pdf.fonts);
-        let (x, y) = (line.x, line.y);
-        line.draw_on(&mut self.pdf.page(page));
-        Ok(json!({"x": f(x + width), "y": y}))
+        Ok(line)
     }
 
     fn text_block(&mut self, op: &Value) -> Result<Value, String> {

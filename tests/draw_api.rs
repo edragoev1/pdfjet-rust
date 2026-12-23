@@ -6,9 +6,11 @@ use std::sync::{Arc, OnceLock};
 
 use pdfjet::builtin_faces::BuiltinFonts;
 use pdfjet::draw_api::Session;
+use pdfjet::paragraph::Paragraph;
 use pdfjet::pdf::{Compliance, Pdf, PdfOptions, joined};
 use pdfjet::rect::draw_rect_on;
 use pdfjet::text_block::TextBlock;
+use pdfjet::text_frame::TextFrame;
 use pdfjet::text_line::TextLine;
 use serde_json::json;
 
@@ -209,4 +211,93 @@ fn each_font_is_its_own() {
     s.call(&json!({"op": "bigTable", "headerFont": a, "rowsFont": b, "headerSize": 14, "rowsSize": 10,
         "header": ["A"], "rows": [["1"]], "firstPage": page}))
         .unwrap();
+}
+
+#[test]
+fn a_text_frame_goes_on_over_pages_as_the_engines_does() {
+    // A TextFrame drawn a page at a time, its paragraphs sent once and its
+    // number after, makes the PDF of the engine's TextFrame
+    let text = "A sentence of a paragraph long enough to wrap over the lines of a narrow frame. ".repeat(8);
+    let mut s = Session::new(&json!({"title": "Frame"}), face, Some(DATE.into()), Some(UUID.into())).unwrap();
+    let font = s.call(&json!({"op": "font", "family": "Plex Sans"})).unwrap()["font"].clone();
+    let line = json!({"font": font, "size": 10, "text": text});
+    let paragraphs: Vec<_> = (0..12).map(|_| json!({"lines": [line]})).collect();
+    let mut op = json!({"op": "textFrame", "paragraphs": paragraphs, "paragraphGap": 6,
+        "x": 50, "y": 50, "width": 300, "height": 400});
+    let mut drawn_pages = 0;
+    loop {
+        op["page"] = s.call(&json!({"op": "page"})).unwrap()["page"].clone();
+        let r = s.call(&op).unwrap();
+        drawn_pages += 1;
+        if !r["more"].as_bool().unwrap() {
+            break;
+        }
+        op = json!({"op": "textFrame", "frame": r["frame"], "x": 50, "y": 50, "width": 300, "height": 400});
+    }
+    assert!(drawn_pages > 1, "the frame took one page");
+    let drawn = joined(s.complete().unwrap());
+
+    let options = PdfOptions {
+        compliance: Compliance::PdfA3aUa1,
+        create_date: Some(DATE.into()),
+        uuid: Some(UUID.into()),
+        ..PdfOptions::default()
+    };
+    let mut pdf = Pdf::new(options);
+    pdf.set_title("Frame");
+    pdf.set_language("en-US");
+    let font = pdf.add_font(face("IBMPlexSans-Regular").unwrap()).unwrap();
+    let paragraphs = (0..12)
+        .map(|_| {
+            let mut p = Paragraph::new();
+            p.add(TextLine::new(font, 10.0, &text));
+            p
+        })
+        .collect();
+    let mut frame = TextFrame::new(paragraphs);
+    frame.set_paragraph_gap(6.0);
+    frame.set_width(300.0);
+    let mut pages = 0;
+    while frame.has_more_text() {
+        let page = pdf.new_page(612.0, 792.0).unwrap();
+        frame.set_location(50.0, 50.0);
+        frame.set_height(400.0);
+        let mut p = pdf.page(page);
+        let fonts = p.fonts;
+        frame.draw_on(fonts, Some(&mut p));
+        pages += 1;
+    }
+    assert_eq!(pages, drawn_pages);
+    assert!(drawn == joined(pdf.complete().unwrap()), "the session's frame is not the engine's");
+}
+
+#[test]
+fn a_tables_footer_is_on_each_of_its_pages() {
+    // Drawn before its pages are added, which writes them: a footer drawn
+    // after drawOn found its pages written
+    let (mut s, font, page) = one_page();
+    let cell = json!({"font": font, "size": 10, "text": "A row", "borders": [["bottom", true]],
+        "borderWidth": 0.5, "borderColor": 0x000000});
+    let rows: Vec<_> = (0..120).map(|_| json!([cell, cell])).collect();
+    let drawn = s
+        .call(&json!({"op": "table", "page": page, "rows": rows, "x": 50, "y": 50, "bottomMargin": 50,
+            "steps": [["setColumnWidth", 0, 200], ["setColumnWidth", 1, 200]],
+            "footer": {"text": "Page {page} of {pages}", "font": font, "size": 8, "offset": 30}}))
+        .unwrap();
+    let count = drawn["pages"].as_array().unwrap().len();
+    assert!(count > 1, "the table took one page");
+    let pdf = joined(s.complete().unwrap());
+    assert!(pdfjet::pdf_reader::read_pdf(&pdf).is_ok());
+    // A footer in each page's content, which is compressed
+    let mut footers = 0;
+    let mut rest = &pdf[..];
+    while let Some(at) = rest.windows(7).position(|w| w == b"stream\n") {
+        let data = &rest[at + 7..];
+        let end = data.windows(9).position(|w| w == b"endstream").unwrap();
+        if let Ok(content) = pdfjet::inflate::zlib_inflate(&data[..end], 1 << 24, &|| "too long".into()) {
+            footers += String::from_utf8_lossy(&content).matches("/Subtype /Footer").count();
+        }
+        rest = &data[end + 9..];
+    }
+    assert_eq!(footers, count, "a footer on each of the table's pages");
 }

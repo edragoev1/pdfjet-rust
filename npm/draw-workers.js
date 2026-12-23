@@ -10,7 +10,7 @@ setLoader(async () => {
 
 export { init };
 export {
-    PDF, Font, Page, TextLine, TextBlock, Rect, Line, Image, BigTable, Barcode, QRCode, ErrorCorrectionLevel,
+    PDF, Font, Page, TextLine, TextBlock, Paragraph, TextFrame, Rect, Line, Image, BigTable, Barcode, QRCode, ErrorCorrectionLevel,
     Path, Point, CapStyle, JoinStyle, SVGImage, Table, Cell, Border,
     Color, Letter, Legal, A3, A4, A5, Compliance, Alignment, StructElem, PdfjetError,
 } from "./drawing.js";

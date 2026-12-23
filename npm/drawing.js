@@ -203,6 +203,8 @@ export const StructElem = Object.freeze({
     LBL: "Lbl",
     BLOCK_QUOTE: "BlockQuote",
     CAPTION: "Caption",
+    /** Not content: a page's header, footer or number, which a screen reader skips */
+    ARTIFACT: "Artifact",
 });
 
 // The settings of an options object, each by its setter: { x, y } by
@@ -513,10 +515,139 @@ export class TextLine {
     }
     /** Drawn: the end of the line, [x + its width, y] */
     drawOn(page) {
+        own(page, "TextLine", this.#o.font);
+        return page.draw({ op: "textLine", ...this.data });
+    }
+    /** What the engine draws, the font's size as it is now unless setFontSize set one: internal */
+    get data() {
         const { font, ...op } = this.#o;
-        own(page, "TextLine", font);
-        // The font's size, as it is when drawn, unless setFontSize set one
-        return page.draw({ op: "textLine", ...op, size: op.size ?? font.getSize(), font: font.id });
+        return { ...op, size: op.size ?? font.getSize(), font: font.id };
+    }
+    /** Its font: internal */
+    get font() {
+        return this.#o.font;
+    }
+}
+
+/** A paragraph of a TextFrame, as Java's: new Paragraph(new TextLine(font, text)), more lines added after it */
+export class Paragraph {
+    #lines = [];
+    #o = {};
+    constructor(text = undefined) {
+        if (text !== undefined) this.add(text);
+    }
+    /** A text line, after a space, its own font, size and color */
+    add(text) {
+        if (!(text instanceof TextLine)) throw new TypeError("Paragraph.add: a TextLine");
+        this.#lines.push(text);
+        return this;
+    }
+    /** What a screen reader announces it as: StructElem.P unless set, or H1, H2... for a heading */
+    setStructureType(type) {
+        this.#o.structureType = type;
+        return this;
+    }
+    /** "left" unless set, "center", "right" or "justify" */
+    setTextAlignment(alignment) {
+        this.#o.alignment = alignment;
+        return this;
+    }
+    getTextLines() {
+        return [...this.#lines];
+    }
+    /** What the engine draws: internal */
+    get data() {
+        return { ...this.#o, lines: this.#lines.map((l) => l.data) };
+    }
+    /** Its fonts: internal */
+    get fonts() {
+        return this.#lines.map((l) => l.font);
+    }
+}
+
+/**
+ * Paragraphs wrapped in a frame, as Java's TextFrame: drawOn(page) draws as many as fit its height, and the next
+ * drawOn, on another page, goes on from there while hasMoreText()
+ */
+export class TextFrame {
+    #paragraphs;
+    #pdf;
+    #id = null;
+    #o = { x: 0, y: 0, width: 500, height: 0 };
+    #more = true;
+    #bottom = 0;
+    constructor(paragraphs) {
+        if (!Array.isArray(paragraphs) || !paragraphs.every((p) => p instanceof Paragraph)) {
+            throw new TypeError("TextFrame: an array of Paragraphs");
+        }
+        this.#paragraphs = paragraphs;
+        this.#pdf = paragraphs.flatMap((p) => p.fonts)[0]?.pdf;
+        this.#more = paragraphs.some((p) => p.fonts.length > 0);
+    }
+    setLocation(x, y) {
+        this.#o.x = x;
+        this.#o.y = y;
+        return this;
+    }
+    setWidth(width) {
+        this.#o.width = width;
+        return this;
+    }
+    /** The height its text may take on a page: 0, unless set, for all of it */
+    setHeight(height) {
+        this.#o.height = height;
+        return this;
+    }
+    getWidth() {
+        return this.#o.width;
+    }
+    getHeight() {
+        return this.#o.height;
+    }
+    /** The space between its paragraphs, in points: an empty line unless set */
+    setParagraphGap(gap) {
+        this.#o.paragraphGap = gap;
+        return this;
+    }
+    /** The spacing of its lines, 1 unless set */
+    setLineSpacing(spacing) {
+        this.#o.lineSpacing = spacing;
+        return this;
+    }
+    #draw(page, skip) {
+        if (!this.#more) return [this.#o.x, this.#o.y];
+        const op = { op: "textFrame", ...this.#o, skip };
+        if (this.#id === null) {
+            own(this.#pdf, "TextFrame", ...this.#paragraphs.flatMap((p) => p.fonts));
+            op.paragraphs = this.#paragraphs.map((p) => p.data);
+        } else {
+            op.frame = this.#id;
+        }
+        if (page !== null) {
+            if (page.pdf !== this.#pdf) throw new TypeError("TextFrame: a page of another PDF");
+            op.page = page.id;
+        }
+        const { frame, x, y, bottom, more } = call(this.#pdf, op);
+        this.#id = frame;
+        this.#bottom = bottom;
+        this.#more = more;
+        return [x, y];
+    }
+    /** Drawn, as much as fits, from where the last drawOn or skip stopped: [x, y], the frame's bottom */
+    drawOn(page) {
+        if (!(page instanceof Page)) throw new TypeError("TextFrame.drawOn: a Page");
+        return this.#draw(page, false);
+    }
+    /** As drawOn, drawing nothing: what fits passed over, for the next drawOn to go on after */
+    skip() {
+        return this.#draw(null, true);
+    }
+    /** The bottom of the text drawn, or skipped, last */
+    getTextBottom() {
+        return this.#bottom;
+    }
+    hasMoreText() {
+        return this.#more;
     }
 }
 
@@ -1080,6 +1211,16 @@ export class Cell {
         this.#o.alignment = alignment;
         return this;
     }
+    /** The width of its border's lines, in points: 0, the thinnest a viewer draws, unless set */
+    setBorderWidth(width) {
+        this.#o.borderWidth = width;
+        return this;
+    }
+    /** The color of its border: black unless set, or the table's setCellBorderColor */
+    setBorderColor(color) {
+        this.#o.borderColor = color;
+        return this;
+    }
     /** What the engine draws: internal */
     get data() {
         return { ...this.#o, font: this.#font.id, size: this.#o.size ?? this.#font.getSize() };
@@ -1101,6 +1242,7 @@ export class Table {
     #o = { x: 0, y: 0 };
     #pages = [];
     #end = [0, 0];
+    #footer = null;
     /** Its rows, each an array of Cells, the first the header */
     setTableData(rows) {
         if (!rows.every((row) => row.every((c) => c instanceof Cell))) {
@@ -1180,13 +1322,41 @@ export class Table {
         return this;
     }
     /**
+     * The footer of each of its pages, centered at its bottom, "{page}" and "{pages}" their number and count, as a
+     * BigTable's, in the font given: none unless set; null or "" for none
+     */
+    setFooter(text, font = null) {
+        if (!text) {
+            this.#footer = null;
+            return this;
+        }
+        this.#footer = { ...this.#footer, text, font: fontOf(font, "setFooter") };
+        return this;
+    }
+    /** The size of the footer's text, the size of its font unless set */
+    setFooterFontSize(size) {
+        this.#footer = { ...this.#footer, size };
+        return this;
+    }
+    /** The distance from the bottom of the page to the footer's baseline, the font's ascent unless set */
+    setFooterOffset(offset) {
+        this.#footer = { ...this.#footer, offset };
+        return this;
+    }
+    /**
      * Drawn from the page, the last one added, onto as many new pages of the size (the page's unless given) as it
      * takes: its right and its bottom, [x, y], on the last of getPages()
      */
     drawOn(page, pageSize = null) {
-        own(page, "Table", ...this.#styleFonts, ...this.#rows.flatMap((row) => row.flatMap((c) => c.fonts)));
+        const footer = this.#footer?.text ? this.#footer : null;
+        own(page, "Table", ...this.#styleFonts, ...this.#rows.flatMap((row) => row.flatMap((c) => c.fonts)),
+            footer?.font);
         const rows = this.#rows.map((row) => row.map((c) => c.data));
         const op = { op: "table", ...this.#o, rows, steps: this.#steps };
+        if (footer) {
+            const { text, font, size, offset } = footer;
+            op.footer = { text, font: font.id, size: size ?? font.getSize(), offset };
+        }
         if (pageSize) [op.pageWidth, op.pageHeight] = pageSize;
         const { pages, x, y } = call(page.pdf, { ...op, page: page.id });
         const size = pageSize ?? [page.getWidth(), page.getHeight()];

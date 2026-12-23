@@ -797,6 +797,41 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
             : pass("draw: a BigTable without its footer");
     }
     {
+        // A TextFrame drawn over pages, its heading an H2, and a Table whose
+        // footer is on each of its pages, an artifact (22 December 2026: a
+        // footer drawn on a Table's pages after drawOn found them written)
+        const doc = await PDF.create({ title: "Frames and footers", language: "en" });
+        const font = new Font(doc, "Plex Sans", { size: 10 });
+        const heading = new draw.Paragraph(new TextLine(font, "A heading", { fontSize: 16 }))
+            .setStructureType(StructElem.H2);
+        const body = Array.from({ length: 40 }, (_, i) =>
+            new draw.Paragraph(new TextLine(font, `Paragraph ${i + 1}: ${"words that wrap in the frame. ".repeat(6)}`)));
+        const frame = new draw.TextFrame([heading, ...body]).setWidth(300).setParagraphGap(6);
+        let framePages = 0;
+        while (frame.hasMoreText()) {
+            const page = new Page(doc);
+            frame.setLocation(50, 50).setHeight(600).drawOn(page);
+            framePages++;
+        }
+        const cell = (text) => new draw.Cell(font, text).setBorders(false).setBorder(draw.Border.BOTTOM, true)
+            .setBorderWidth(0.5).setBorderColor(0x000000);
+        const rows = Array.from({ length: 120 }, (_, i) => [cell(`Row ${i + 1}`), cell("a field")]);
+        const table = new draw.Table().setTableData([[cell("Name"), cell("Field")], ...rows])
+            .setColumnWidth(0, 200).setColumnWidth(1, 200).setLocation(50, 50).setBottomMargin(50)
+            .setFooter("Page {page} of {pages}", font).setFooterFontSize(8).setFooterOffset(30);
+        table.drawOn(new Page(doc));
+        const n = table.getPages().length;
+        const file = path.join(work, "frames.pdf");
+        fs.writeFileSync(file, doc.complete());
+        const name = "draw: a TextFrame over pages and a Table's footer";
+        const last = String(framePages + n);
+        const text = execFileSync("pdftotext", ["-f", last, "-l", last, file, "-"], { encoding: "utf8" });
+        framePages > 1 && n > 1 && text.includes(`Page ${n} of ${n}`) && text.includes("Row 120")
+            ? pass(`${name}: ${framePages} pages of text, ${n} of the table`)
+            : fail(name, `${framePages} pages of text, ${n} of the table`);
+        verapdf(name, file);
+    }
+    {
         // Barcodes, as examples/barcodes_draw.rs draws them with the engine's
         // own functions: the same PDF
         const name = "draw: barcodes and a QR code";

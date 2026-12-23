@@ -36,12 +36,14 @@ export declare const Alignment: { readonly LEFT: "left"; readonly CENTER: "cente
 /** The structure type of text, which screen readers announce */
 export type StructureType =
     | "P" | "H1" | "H2" | "H3" | "H4" | "H5" | "H6" | "Span" | "Em" | "Strong" | "Code"
-    | "Title" | "Lbl" | "BlockQuote" | "Caption";
+    | "Title" | "Lbl" | "BlockQuote" | "Caption" | "Artifact";
 export declare const StructElem: {
     readonly P: "P"; readonly H1: "H1"; readonly H2: "H2"; readonly H3: "H3"; readonly H4: "H4";
     readonly H5: "H5"; readonly H6: "H6"; readonly SPAN: "Span"; readonly EM: "Em"; readonly STRONG: "Strong";
     readonly CODE: "Code"; readonly TITLE: "Title"; readonly LBL: "Lbl"; readonly BLOCK_QUOTE: "BlockQuote";
     readonly CAPTION: "Caption";
+    /** Not content: a page's header, footer or number, which a screen reader skips */
+    readonly ARTIFACT: "Artifact";
 };
 
 export interface PDFOptions {
@@ -219,6 +221,47 @@ export declare class TextBlock {
     getHeight(): number;
     /** Drawn: its bottom right corner, [x, y] */
     drawOn(page: Page): XY;
+}
+
+export type ParagraphAlignmentValue = "left" | "center" | "right" | "justify";
+
+/** A paragraph of a TextFrame, as Java's: new Paragraph(new TextLine(font, text)), more lines added after it */
+export declare class Paragraph {
+    constructor(text?: TextLine);
+    /** A text line, after a space, its own font, size and color */
+    add(text: TextLine): this;
+    /** What a screen reader announces it as: StructElem.P unless set, or H1, H2... for a heading */
+    setStructureType(type: StructureType): this;
+    /** "left" unless set, "center", "right" or "justify" */
+    setTextAlignment(alignment: ParagraphAlignmentValue): this;
+    getTextLines(): TextLine[];
+}
+
+/**
+ * Paragraphs wrapped in a frame, as Java's TextFrame: drawOn(page) draws as many as fit its height, and the next
+ * drawOn, on another page, goes on from there while hasMoreText(). Its paragraphs are read at its first drawOn
+ * or skip
+ */
+export declare class TextFrame {
+    constructor(paragraphs: readonly Paragraph[]);
+    setLocation(x: number, y: number): this;
+    /** 500 unless set */
+    setWidth(width: number): this;
+    /** The height its text may take on a page: 0, unless set, for all of it */
+    setHeight(height: number): this;
+    getWidth(): number;
+    getHeight(): number;
+    /** The space between its paragraphs, in points: an empty line unless set */
+    setParagraphGap(gap: number): this;
+    /** The spacing of its lines, 1 unless set */
+    setLineSpacing(spacing: number): this;
+    /** Drawn, as much as fits, from where the last drawOn or skip stopped: [x, y], the frame's bottom */
+    drawOn(page: Page): XY;
+    /** As drawOn, drawing nothing: what fits passed over, for the next drawOn to go on after */
+    skip(): XY;
+    /** The bottom of the text drawn, or skipped, last */
+    getTextBottom(): number;
+    hasMoreText(): boolean;
 }
 
 /** A rectangle: a border if a border color is set (0.5 points wide), filled if a fill color is */
@@ -406,6 +449,10 @@ export declare class Cell {
     /** All of its border shown or not */
     setBorders(borders: boolean): this;
     setTextAlignment(alignment: AlignmentValue): this;
+    /** The width of its border's lines, in points: 0, the thinnest a viewer draws, unless set */
+    setBorderWidth(width: number): this;
+    /** The color of its border: black unless set, or the table's setCellBorderColor */
+    setBorderColor(color: ColorValue): this;
 }
 
 /**
@@ -439,6 +486,15 @@ export declare class Table {
     setCellBorderColor(color: ColorValue): this;
     /** Its header row in the font and the colors */
     setHeaderRowStyle(font: Font, textColor: ColorValue, backgroundColor: ColorValue): this;
+    /**
+     * The footer of each of its pages, centered at its bottom, "{page}" and "{pages}" their number and count, as a
+     * BigTable's, in the font given: none unless set; null or "" for none
+     */
+    setFooter(text: string | null, font?: Font): this;
+    /** The size of the footer's text, the size of its font unless set */
+    setFooterFontSize(size: number): this;
+    /** The distance from the bottom of the page to the footer's baseline, the font's ascent unless set */
+    setFooterOffset(offset: number): this;
     /**
      * Drawn from the page, the last one added, onto as many new pages of the size (the page's unless given) as it
      * takes: its right and its bottom, [x, y], on the last of getPages()
