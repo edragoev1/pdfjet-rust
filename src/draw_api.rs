@@ -606,11 +606,28 @@ impl Session {
             return Err(crate::page::PAGE_WRITTEN.into());
         }
         let bad_rows = || "rows: an array of rows, each an array of cells".to_string();
+        // The cells' styles, each once: a cell [style, text] is its style's
+        // cell with its text (23 December 2026: each cell an object of its
+        // style, 196 bytes of JSON a cell, took most of a table's time)
+        let mut styles = Vec::new();
+        for style in op.get("styles").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
+            styles.push(self.cell(style)?);
+        }
         let mut rows = Vec::new();
         for row in op.get("rows").and_then(Value::as_array).ok_or_else(bad_rows)? {
             let mut cells = Vec::new();
             for c in row.as_array().ok_or_else(bad_rows)? {
-                cells.push(self.cell(c)?);
+                cells.push(match c {
+                    Value::Array(pair) => {
+                        let bad = || "rows: a cell [style, text], style a number of styles".to_string();
+                        let style = pair.first().and_then(Value::as_u64).and_then(|i| styles.get(i as usize));
+                        let mut cell = style.ok_or_else(bad)?.clone();
+                        cell.text =
+                            pair.get(1).and_then(Value::as_str).ok_or_else(bad)?.chars().map(|c| c as u32).collect();
+                        cell
+                    }
+                    _ => self.cell(c)?,
+                });
             }
             // Every row as many cells as the header (13 December 2026: an
             // empty row panicked)

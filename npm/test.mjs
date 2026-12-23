@@ -1030,6 +1030,16 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
         const r = await PDF.create({ title: "Reviewed" });
         const font = new Font(r, "Plex Sans", { size: 10 });
         const page = new Page(r);
+        // Cells set alike share a style, sent once: a cell set with a value
+        // that is not one is still refused, not given another cell's style
+        refusedDraw("a cell's color \"255\" beside cells of 255", () => {
+            const c = (color) => new draw.Cell(font, "A").setTextColor(color);
+            new draw.Table().setTableData([[c(255)], [c(255)], [c("255")]]).drawOn(page);
+        }, "color");
+        refusedDraw("a cell's border shown \"yes\" beside cells shown true", () => {
+            const c = (visible) => new draw.Cell(font, "A").setBorder(draw.Border.TOP, visible);
+            new draw.Table().setTableData([[c(true)], [c("yes")]]).drawOn(page);
+        }, "borders");
         refusedDraw("a table with an empty row", () => {
             new draw.Table().setTableData([[new draw.Cell(font, "A")], []]).drawOn(page);
         }, "each row as many cells as the header");

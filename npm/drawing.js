@@ -1139,23 +1139,57 @@ export class SVGImage {
 export const Border = Object.freeze({ TOP: "top", BOTTOM: "bottom", LEFT: "left", RIGHT: "right", ALL: "all" });
 
 /** A cell of a Table, as Java's: new Cell(font, text), its text wrapped to its column, broken at its line feeds */
+// The styles of cells, as the setters set them: from its font's root, each
+// setting one step to the next node, so that cells set alike end at one node,
+// the key of the style they share (23 December 2026: each cell sent with its
+// style, 196 bytes of JSON a cell, took most of a table's time). Each Font's
+// nodes go with it.
+const styleRoots = new WeakMap();
+
 export class Cell {
     #font;
     #fallback = null;
     #o = { borders: [] };
+    #node;
     constructor(font, text = "") {
         this.#font = fontOf(font, "Cell");
+        this.#node = styleRoots.get(font);
+        if (this.#node === undefined) {
+            this.#node = new Map();
+            styleRoots.set(font, this.#node);
+        }
         this.#o.text = String(text);
+    }
+    #set(name, value) {
+        // Not a number or a string: a style of its own, which the engine
+        // reads and refuses if it is wrong, as each cell's was
+        if (typeof value !== "number" && typeof value !== "string") {
+            this.#node = new Map();
+            return this;
+        }
+        // Each setter's values, a Map's keys: "255" apart from 255
+        let values = this.#node.get(name);
+        if (values === undefined) {
+            values = new Map();
+            this.#node.set(name, values);
+        }
+        let next = values.get(value);
+        if (next === undefined) {
+            next = new Map();
+            values.set(value, next);
+        }
+        this.#node = next;
+        return this;
     }
     setFont(font) {
         this.#font = fontOf(font, "setFont");
-        return this;
+        return this.#set("font", font.id);
     }
     /** The font of the characters its font does not have */
     setFallbackFont(font) {
         this.#o.fallbackFont = fontOf(font, "setFallbackFont").id;
         this.#fallback = font;
-        return this;
+        return this.#set("fallback", font.id);
     }
     setText(text) {
         this.#o.text = String(text);
@@ -1167,41 +1201,41 @@ export class Cell {
     /** The size of its text: its font's unless set */
     setFontSize(size) {
         this.#o.size = size;
-        return this;
+        return this.#set("size", size);
     }
     /** All four sides' padding: 2 unless set */
     setPadding(padding) {
         this.#o.padding = { top: padding, bottom: padding, left: padding, right: padding };
-        return this;
+        return this.#set("padding", padding);
     }
     setTopPadding(padding) {
         this.#o.padding = { ...this.#o.padding, top: padding };
-        return this;
+        return this.#set("top", padding);
     }
     setBottomPadding(padding) {
         this.#o.padding = { ...this.#o.padding, bottom: padding };
-        return this;
+        return this.#set("bottom", padding);
     }
     setLeftPadding(padding) {
         this.#o.padding = { ...this.#o.padding, left: padding };
-        return this;
+        return this.#set("left", padding);
     }
     setRightPadding(padding) {
         this.#o.padding = { ...this.#o.padding, right: padding };
-        return this;
+        return this.#set("right", padding);
     }
     setTextColor(color) {
         this.#o.color = color;
-        return this;
+        return this.#set("color", color);
     }
     setBackgroundColor(color) {
         this.#o.backgroundColor = color;
-        return this;
+        return this.#set("background", color);
     }
     /** A side of its border, Border.TOP and so on, shown or not */
     setBorder(border, visible) {
         this.#o.borders.push([border, visible]);
-        return this;
+        return typeof visible === "boolean" ? this.#set(visible ? "border+" : "border-", border) : this.#set("", null);
     }
     /** All of its border shown or not */
     setBorders(borders) {
@@ -1209,21 +1243,34 @@ export class Cell {
     }
     setTextAlignment(alignment) {
         this.#o.alignment = alignment;
-        return this;
+        return this.#set("alignment", alignment);
     }
     /** The width of its border's lines, in points: 0, the thinnest a viewer draws, unless set */
     setBorderWidth(width) {
         this.#o.borderWidth = width;
-        return this;
+        return this.#set("borderWidth", width);
     }
     /** The color of its border: black unless set, or the table's setCellBorderColor */
     setBorderColor(color) {
         this.#o.borderColor = color;
-        return this;
+        return this.#set("borderColor", color);
     }
     /** What the engine draws: internal */
     get data() {
         return { ...this.#o, font: this.#font.id, size: this.#o.size ?? this.#font.getSize() };
+    }
+    /** Its text: internal */
+    get text() {
+        return this.#o.text;
+    }
+    /** Its style, all but its text, which cells set alike share: internal */
+    get style() {
+        const { text, ...style } = this.#o;
+        return { ...style, font: this.#font.id, size: style.size ?? this.#font.getSize() };
+    }
+    /** The key of its style: one object for cells set alike; internal */
+    get styleKey() {
+        return this.#node;
     }
     /** Its fonts: internal */
     get fonts() {
@@ -1351,8 +1398,20 @@ export class Table {
         const footer = this.#footer?.text ? this.#footer : null;
         own(page, "Table", ...this.#styleFonts, ...this.#rows.flatMap((row) => row.flatMap((c) => c.fonts)),
             footer?.font);
-        const rows = this.#rows.map((row) => row.map((c) => c.data));
-        const op = { op: "table", ...this.#o, rows, steps: this.#steps };
+        // Each style once, and each cell its style's number and its text
+        const styles = [];
+        const index = new Map();
+        const rows = this.#rows.map((row) => row.map((c) => {
+            const key = c.styleKey;
+            let i = index.get(key);
+            if (i === undefined) {
+                i = styles.length;
+                styles.push(c.style);
+                index.set(key, i);
+            }
+            return [i, c.text];
+        }));
+        const op = { op: "table", ...this.#o, styles, rows, steps: this.#steps };
         if (footer) {
             const { text, font, size, offset } = footer;
             op.footer = { text, font: font.id, size: size ?? font.getSize(), offset };

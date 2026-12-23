@@ -301,3 +301,61 @@ fn a_tables_footer_is_on_each_of_its_pages() {
     }
     assert_eq!(footers, count, "a footer on each of the table's pages");
 }
+
+#[test]
+fn cells_of_a_style_sent_once_draw_as_cells_sent_whole() {
+    // A cell [style, text] is its style's cell with its text: the table's
+    // PDF the same, byte for byte, as with each cell sent whole
+    let draw = |shared: bool| {
+        let mut s = Session::new(&json!({"title": "Cells"}), face, Some(DATE.into()), Some(UUID.into())).unwrap();
+        let font = s.call(&json!({"op": "font", "family": "Plex Sans"})).unwrap()["font"].clone();
+        let page = s.call(&json!({"op": "page"})).unwrap()["page"].clone();
+        let header = json!({"font": font, "size": 9, "backgroundColor": 0xe6e6e6, "borders": [["all", false],
+            ["bottom", true]], "borderWidth": 0.5, "padding": {"top": 3, "bottom": 3, "left": 3, "right": 3}});
+        let right = json!({"font": font, "size": 9, "alignment": "right", "borders": [["all", false],
+            ["bottom", true]], "borderWidth": 0.5});
+        let texts: Vec<[String; 2]> = (0..200)
+            .map(|i| [format!("Row {i}"), format!("{}.00", i * 7)])
+            .chain([["Name".into(), "Amount".into()]])
+            .collect();
+        let (header_texts, row_texts) = texts.split_last().unwrap();
+        let whole = |style: &serde_json::Value, text: &str| {
+            let mut c = style.clone();
+            c["text"] = json!(text);
+            c
+        };
+        let rows: Vec<_> = if shared {
+            std::iter::once(json!([[0, header_texts[0]], [0, header_texts[1]]]))
+                .chain(row_texts.iter().map(|[a, b]| json!([[1, a], [2, b]])))
+                .collect()
+        } else {
+            std::iter::once(json!([whole(&header, &header_texts[0]), whole(&header, &header_texts[1])]))
+                .chain(row_texts.iter().map(|[a, b]| {
+                    json!([
+                        whole(
+                            &json!({"font": font, "size": 9, "borders": [["all", false], ["bottom", true]],
+                        "borderWidth": 0.5}),
+                            a
+                        ),
+                        whole(&right, b)
+                    ])
+                }))
+                .collect()
+        };
+        let styles = json!([header, {"font": font, "size": 9, "borders": [["all", false], ["bottom", true]],
+            "borderWidth": 0.5}, right]);
+        let mut op = json!({"op": "table", "page": page, "rows": rows, "x": 50, "y": 50, "bottomMargin": 50,
+            "steps": [["setColumnWidth", 0, 200], ["setColumnWidth", 1, 100]]});
+        if shared {
+            op["styles"] = styles;
+        }
+        s.call(&op).unwrap();
+        joined(s.complete().unwrap())
+    };
+    assert!(draw(true) == draw(false), "the cells of styles sent once drew another PDF");
+    // A style that is not one is refused in its words
+    let (mut s, font, page) = one_page();
+    let e =
+        s.call(&json!({"op": "table", "page": page, "styles": [{"font": font}], "rows": [[[1, "A"]]]})).unwrap_err();
+    assert!(e.contains("[style, text]"), "{e}");
+}
