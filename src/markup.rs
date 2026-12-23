@@ -88,11 +88,16 @@ pub fn trim_ascii_space(s: &str) -> &str {
 }
 
 pub(crate) fn str_of(runes: &[u32]) -> String {
+    // ASCII, most text, a byte a character (23 December 2026: a frame
+    // makes the text of each word it draws)
+    if runes.iter().all(|&r| r < 0x80) {
+        return runes.iter().map(|&r| char::from(r as u8)).collect();
+    }
     runes.iter().map(|&r| char::from_u32(r).unwrap_or('\u{fffd}')).collect()
 }
 
 pub(crate) fn runes_of(text: &str) -> Vec<u32> {
-    text.chars().map(|c| c as u32).collect()
+    crate::font::runes_of(text)
 }
 
 fn markup_line_feeds(text: &str) -> String {

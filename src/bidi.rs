@@ -575,7 +575,13 @@ pub fn reorder_visually_part(text: &[u32], from: usize, to: usize) -> Vec<u32> {
 /// A paragraph is right to left when
 /// its first letter is Arabic or Hebrew
 pub fn is_right_to_left_paragraph(text: &[u32]) -> bool {
-    for &r in text {
+    is_right_to_left_runes(text.iter().copied())
+}
+
+/// is_right_to_left_paragraph of characters as they come: only those up to
+/// its first letter are read
+pub fn is_right_to_left_runes(text: impl IntoIterator<Item = u32>) -> bool {
+    for r in text {
         if is_right_to_left_block(r) || is_arabic_block(r) {
             return true;
         }
@@ -589,6 +595,32 @@ pub fn is_right_to_left_paragraph(text: &[u32]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paragraph_is_right_to_left_as_its_text_is() {
+        // Read a line at a time, up to its first letter, as its whole text
+        use crate::paragraph::Paragraph;
+        use crate::text_line::TextLine;
+        for lines in [
+            vec!["Hello", "שלום"],
+            vec!["  12 ", "שלום world"],
+            vec!["", "مرحبا"],
+            vec!["(1)", "- 2"],
+            vec![],
+            vec!["\u{200f}", "abc"],
+        ] {
+            let mut p = Paragraph::new();
+            for (i, text) in lines.iter().enumerate() {
+                if i % 2 == 1 {
+                    p.add_joined(TextLine::new(0, 10.0, text));
+                } else {
+                    p.add(TextLine::new(0, 10.0, text));
+                }
+            }
+            let whole: Vec<u32> = p.text().chars().map(|c| c as u32).collect();
+            assert_eq!(p.is_right_to_left(), is_right_to_left_paragraph(&whole), "{lines:?}");
+        }
+    }
 
     fn s(text: &str) -> Vec<u32> {
         text.chars().map(|c| c as u32).collect()

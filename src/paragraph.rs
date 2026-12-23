@@ -144,6 +144,14 @@ impl Paragraph {
         self.explicit_alignment = true;
     }
 
+    /// Whether it is right to left, as is_right_to_left_paragraph of its
+    /// text: its lines read up to the first letter, its text not made
+    /// (23 December 2026: each paragraph's text was made, and its
+    /// characters, to read the first of them)
+    pub fn is_right_to_left(&self) -> bool {
+        crate::bidi::is_right_to_left_runes(self.lines.iter().flat_map(|l| l.text.chars().map(|c| c as u32)))
+    }
+
     /// text: the text of its lines, a space between those not joined
     pub fn text(&self) -> String {
         let mut buf = String::new();

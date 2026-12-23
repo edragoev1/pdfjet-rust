@@ -1064,6 +1064,10 @@ fn field_text(text: &str) -> Vec<u32> {
 /// field_text into the vector given, emptied first
 fn field_text_into(text: &str, out: &mut Vec<u32>) {
     out.clear();
+    if text.is_ascii() && !text.contains(['\r', '\n']) {
+        out.extend(text.bytes().map(u32::from));
+        return;
+    }
     if !text.contains(['\r', '\n']) {
         out.extend(text.chars().map(|c| c as u32));
         return;

@@ -31,6 +31,24 @@ pub fn fields(text: &str) -> Vec<&str> {
     text.split(is_unicode_space).filter(|f| !f.is_empty()).collect()
 }
 
+/// The fields of the text joined by one space each: its white space made
+/// single spaces, none at its ends
+pub fn single_spaced(text: &str) -> String {
+    // ASCII with single spaces, none at its ends and no other white space,
+    // most text, is as it is (23 December 2026: each field of a large table
+    // was split and joined again)
+    let b = text.as_bytes();
+    let plain = text.is_ascii()
+        && b.first() != Some(&b' ')
+        && b.last() != Some(&b' ')
+        && !b.iter().any(|&c| (b'\t'..=b'\r').contains(&c))
+        && !b.windows(2).any(|w| w == b"  ");
+    if plain {
+        return text.to_string();
+    }
+    fields(text).join(" ")
+}
+
 /// strconv.IsPrint: letters, marks, numbers, punctuation, symbols and U+0020
 fn is_print(c: char) -> bool {
     use unicode_general_category::{GeneralCategory::*, get_general_category};
@@ -110,4 +128,31 @@ pub fn quote_bytes(bytes: &[u8]) -> String {
     }
     out.push('"');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_spaced_is_the_fields_joined() {
+        // The text as it is, when it is so, and its fields joined otherwise:
+        // the same as split and joined, ASCII or not
+        for text in [
+            "Transaction 12: payment", "", " ", "  two  spaces ", " lead", "trail ", "tab\there", "line\nfeed",
+            "cr\r\nlf", "non\u{a0}breaking", "ümlaut and  space", "ideographic\u{3000}space", "a",
+        ] {
+            assert_eq!(single_spaced(text), fields(text).join(" "), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_rune_text_and_its_string_go_back_and_forth() {
+        for text in ["", "ASCII text, 12.50", "Ελληνικά", "mixed ü and ASCII", "emoji \u{1F600}", "\u{7f}\u{80}"]
+        {
+            let runes = crate::font::runes_of(text);
+            assert_eq!(runes, text.chars().map(|c| c as u32).collect::<Vec<_>>(), "{text:?}");
+            assert_eq!(crate::markup::str_of(&runes), text, "{text:?}");
+        }
+    }
 }

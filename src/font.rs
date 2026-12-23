@@ -839,6 +839,10 @@ pub fn string_width_fb(
 
 /// The characters of a text, as code points
 pub fn runes_of(text: &str) -> Vec<u32> {
+    // ASCII, most text: its bytes are its characters, read without decoding
+    if text.is_ascii() {
+        return text.bytes().map(u32::from).collect();
+    }
     text.chars().map(|c| c as u32).collect()
 }
 

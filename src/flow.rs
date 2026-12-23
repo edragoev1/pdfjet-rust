@@ -39,7 +39,7 @@ use crate::paragraph::{Paragraph, ParagraphAlignment};
 use crate::pdf::link_annotation;
 use crate::pdf::{Compliance, ElemId, PageId, Pdf, PdfOptions, Pieces};
 use crate::qrcode::{LEVEL_H, LEVEL_L, LEVEL_M, LEVEL_Q, draw_qr_code, qr_modules};
-use crate::strings::fields as split_fields;
+use crate::strings::single_spaced;
 use crate::strings::{is_language_tag, quote};
 use crate::svg::draw_svg_on;
 use crate::svg_image::{SvgImage, decode_svg};
@@ -510,7 +510,7 @@ impl<'a> Flow<'a> {
         if paragraph.lines.is_empty() {
             return Ok(());
         }
-        if is_right_to_left_paragraph(&runes_of(&paragraph.text())) {
+        if paragraph.is_right_to_left() {
             return self.draw_rtl_paragraph(pdf, paragraph, line_height, x, width, may_break, path);
         }
         // lineHeight a multiple of the size, as CSS's; the frame's spacing
@@ -1029,7 +1029,7 @@ impl<'a> Flow<'a> {
             self.open_container(pdf, "LI");
             let paragraph = self.paragraph(pdf, item, &look, &here)?;
             // A right to left item: its label on the right, its text left of it
-            let rtl = is_right_to_left_paragraph(&runes_of(&paragraph.text()));
+            let rtl = paragraph.is_right_to_left();
             let task = self.tasks.get(&here).copied();
             if !self.dry
                 && let Some(done) = task
@@ -1152,7 +1152,7 @@ impl<'a> Flow<'a> {
                 .iter()
                 .enumerate()
                 .map(|(c, v)| match v {
-                    Value::String(s) => Ok(split_fields(s).join(" ")),
+                    Value::String(s) => Ok(single_spaced(s)),
                     Value::Number(n) => Ok(n.to_string()),
                     _ => Err(format!("{at_}[{c}]: a large table's cells are text, not runs")),
                 })
@@ -2455,6 +2455,13 @@ impl<'a> Flow<'a> {
 /// shaper such as HarfBuzz that this engine has not yet: refused rather than drawn
 /// with its letters apart
 fn refuse_unshaped(text: &str, path: &str) -> Result<(), String> {
+    // Each of these scripts is at U+0900 or past it, three bytes or four in
+    // UTF-8, whose first byte is 0xE0 or more: text without such a byte has
+    // none, and its characters need not be read one by one (23 December
+    // 2026: the check took 4% of the report's time in WebAssembly)
+    if !text.bytes().any(|b| b >= 0xE0) {
+        return Ok(());
+    }
     let needs = text.chars().map(|c| c as u32).any(|r| {
         (0x0900..=0x0DFF).contains(&r)
             || (0x0E80..=0x0EFF).contains(&r)
