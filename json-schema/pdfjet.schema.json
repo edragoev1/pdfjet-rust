@@ -684,6 +684,125 @@
         }
       }
     },
+    "lineChart": {
+      "description": "A few lines over time, or over any categories in their order, left to right, on a light panel with a light horizontal grid; each line labeled at its right end with its name and its last value, so the chart needs no legend. One Figure, described from its data unless alt is given. Not in a header or a footer; never broken over pages.",
+      "type": "object",
+      "required": [
+        "lineChart",
+        "lines"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "lineChart": {
+          "type": "string",
+          "description": "The title, drawn at the top; \"\" for none."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Drawn small and gray under the title: the unit of the values, say."
+        },
+        "categories": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "string"
+          },
+          "description": "The names under the plot, left to right: years, months."
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "values"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "values": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 500,
+                "description": "A value for each category, null where the line has none (a gap); no more than the categories, if given.",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": -1000000000000000.0,
+                      "exclusiveMaximum": 1000000000000000.0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "highlight": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "The line drawn navy, over the others, its label bold: its index, the first line 0."
+        },
+        "markers": {
+          "type": "boolean",
+          "description": "A dot at each value."
+        },
+        "valueLabels": {
+          "type": "boolean",
+          "description": "Each value written by its point, where the line leaves it room."
+        },
+        "areaFilled": {
+          "type": "boolean",
+          "description": "The area between each line and 0 filled with a tint of its color."
+        },
+        "xAxisTitle": {
+          "type": "string",
+          "description": "The title under the categories."
+        },
+        "yAxisTitle": {
+          "type": "string",
+          "description": "The title up the left side of the plot."
+        },
+        "yAxisRange": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": -1000000000000000.0,
+            "exclusiveMaximum": 1000000000000000.0
+          },
+          "description": "The range of the vertical axis, [from, to], the second more than the first; else that of the values, rounded to steps. A line is cut at the edge of the plot where a value is outside it, and the chart says how many are."
+        },
+        "alt": {
+          "type": "string",
+          "description": "What the chart shows, for a screen reader: else its title, subtitle and each line's first, last and highest value."
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 14400,
+          "description": "Points: the width it is in unless given."
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 14400,
+          "description": "Points: three quarters of its width unless given."
+        },
+        "align": {
+          "$ref": "#/$defs/align"
+        }
+      }
+    },
     "markdown": {
       "type": "object",
       "required": [
@@ -764,6 +883,11 @@
         },
         {
           "required": [
+            "lineChart"
+          ]
+        },
+        {
+          "required": [
             "markdown"
           ]
         },
@@ -837,6 +961,16 @@
         {
           "if": {
             "required": [
+              "lineChart"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/lineChart"
+          }
+        },
+        {
+          "if": {
+            "required": [
               "markdown"
             ]
           },
@@ -889,7 +1023,7 @@
       }
     },
     "block": {
-      "description": "One element, told by its key: heading, paragraph, list, table, image, barcode, barChart, markdown, pageBreak, columns.",
+      "description": "One element, told by its key: heading, paragraph, list, table, image, barcode, barChart, lineChart, markdown, pageBreak, columns.",
       "type": "object",
       "anyOf": [
         {
@@ -925,6 +1059,11 @@
         {
           "required": [
             "barChart"
+          ]
+        },
+        {
+          "required": [
+            "lineChart"
           ]
         },
         {
@@ -1012,6 +1151,16 @@
           },
           "then": {
             "$ref": "#/$defs/barChart"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "lineChart"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/lineChart"
           }
         },
         {

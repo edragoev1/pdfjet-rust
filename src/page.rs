@@ -108,6 +108,9 @@ pub struct Page {
     written_font_size: f64,
     written_font_precise: bool,
     rendering_mode_set: bool,
+    /// The text's turn, clockwise as Go's SetTextRotation takes it: the
+    /// matrix [a b c d] of its Tm, None for none
+    text_matrix: Option<[f64; 4]>,
     text_font_size: f64,
     kern_font: Option<FontId>,
     kern_previous: i64,
@@ -160,6 +163,7 @@ impl Page {
             written_font_size: 0.0,
             written_font_precise: false,
             rendering_mode_set: false,
+            text_matrix: None,
             text_font_size: 0.0,
             kern_font: None,
             kern_previous: -1,
@@ -597,10 +601,25 @@ impl PageRef<'_> {
 
     // Text
 
+    /// Turns the text drawn after it clockwise by a quarter turn, 90, 180
+    /// or 270 degrees, as Go's SetTextRotation does (-90 turns it
+    /// counterclockwise, up an axis); 0 for none. Turns by other angles are
+    /// refused
     pub fn set_text_rotation(&mut self, degrees: f64) {
-        if degrees % 360.0 != 0.0 {
-            self.core.throw("PDFjet does not turn text yet.");
-        }
+        // The text matrix turns counterclockwise, as PDF does
+        let turn = (-degrees).rem_euclid(360.0);
+        self.page.text_matrix = if turn == 0.0 {
+            None
+        } else if turn == 90.0 {
+            Some([0.0, 1.0, -1.0, 0.0])
+        } else if turn == 180.0 {
+            Some([-1.0, 0.0, 0.0, -1.0])
+        } else if turn == 270.0 {
+            Some([0.0, -1.0, 1.0, 0.0])
+        } else {
+            self.core.throw("PDFjet turns text by 90, 180 or 270 degrees, not by other angles.");
+            None
+        };
     }
 
     // The text, its fonts and size, where and in what color: each run of
@@ -801,8 +820,18 @@ impl PageRef<'_> {
             self.s("0 Tr\n");
         }
         let ty = f(self.page.height - y);
-        self.nums(&[x, ty]);
-        self.s("Td\n");
+        match self.page.text_matrix {
+            // BT sets the line matrix to the identity, so Td puts the text
+            // where Tm would, in fewer bytes
+            None => {
+                self.nums(&[x, ty]);
+                self.s("Td\n");
+            }
+            Some([a, b, c, d]) => {
+                self.nums(&[a, b, c, d, x, ty]);
+                self.s("Tm\n");
+            }
+        }
         if let Some(colors) = self.page.highlight.clone() {
             self.draw_colored_string(font, text, brush, &colors);
         } else {

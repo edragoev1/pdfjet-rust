@@ -2,7 +2,7 @@
 
 Accessible PDFs from JSON, for TypeScript and JavaScript, in WebAssembly.
 You describe the document, its headings, paragraphs, lists, tables,
-images, barcodes and bar charts, and get back the bytes of a PDF that is
+images, barcodes and charts, and get back the bytes of a PDF that is
 tagged for screen readers (PDF/UA-1) and ready for archiving (PDF/A-3a).
 Every PDF, every time: there is nothing to turn on.
 
@@ -21,6 +21,7 @@ Every PDF, every time: there is nothing to turn on.
   them, with numbers and Latin words in it.
 - PNG, JPEG and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
 - Bar charts that compare a few values, as simple as a chart can be.
+- Line charts of a few lines over time, each labeled at its end: no legend to read.
 - Markdown, drawn as the rest of the document.
 
 **E-invoices** of ZUGFeRD, Factur-X and XRechnung, the Swiss QR-bill,
@@ -158,6 +159,7 @@ await writeFile(`invoice-${order.number}.pdf`, await doc.pdf());
 | `image(bytes, options)` | PNG, JPEG or SVG: `alt`, or `decorative: true` |
 | `barcode(value, type, options)` | `"qr"`, `"code128"`, `"ean13"` or `"upca"`, with its `alt` |
 | `barChart(title, options?)` | a bar chart; `.bar(name, value)` adds each bar: `subtitle`, `highlight`, `reference` |
+| `lineChart(title, options?)` | a line chart; `.line(name, values)` adds each line: `categories`, `highlight`, `markers` |
 | `markdown(text)` | Markdown, drawn as the rest of the document |
 | `pageBreak(page?)` | a new page, its size or orientation changed if given |
 | `header`, `footer` | on every page: `paragraph`, `image`, `barcode`, `columns` |
@@ -338,6 +340,7 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 | Image | `{ "image": "logo", "alt": "Acme Consulting", "width": 170 }` |
 | Barcode | `{ "barcode": "https://acme.example/pay", "type": "qr", "alt": "Link to pay online" }` |
 | Bar chart | `{ "barChart": "Sales", "bars": [{ "name": "North", "value": 23507 }], "highlight": "highest" }` |
+| Line chart | `{ "lineChart": "Sales", "categories": ["Q1", "Q2"], "lines": [{ "name": "North", "values": [12, 18] }] }` |
 | Markdown | `{ "markdown": "Some **bold** and a [link](https://pdfjet.com)." }` |
 | Columns | `{ "columns": [{ "width": 2, "content": [] }, { "width": 1, "content": [] }] }` |
 | Page break | `{ "pageBreak": true }` |
@@ -383,6 +386,19 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   digits after the point. A screen reader hears its title and values, or
   its `alt`. Not in a header or a footer; put a table of the same numbers
   beside it, for the record.
+- **Line charts** draw 1 to 10 lines over the `categories` (years,
+  months), left to right, on a light panel with a light grid; each line
+  labeled at its right end with its name and its last value, so there is
+  no legend. The title is the `lineChart`; each line is `{ "name", "values" }`,
+  a value for each category, `null` for a gap. `highlight` draws one line
+  navy, over the others, its label bold; `markers` puts a dot at each
+  value, `valueLabels` writes each value by its point, `areaFilled` fills
+  under the lines. `xAxisTitle` and `yAxisTitle` name the axes;
+  `yAxisRange: [0, 100]` sets the vertical axis, else it is the values'
+  range rounded to steps, and a value outside it is cut at the edge and
+  counted under the plot. `height` is three quarters of the width unless
+  given. A screen reader hears each line's first, last and highest value,
+  or its `alt`. Not in a header or a footer.
 - **Columns** put elements side by side, as a letterhead or an address
   beside the dates, or small tables (a year's months); a row of columns
   stays on one page.

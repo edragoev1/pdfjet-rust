@@ -511,6 +511,44 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     await refused("bar-chart-no-bars", doc({ bars: [] }), {}, "bars: the bars, a list of");
 }
 
+// A line chart: built a step at a time, the same document as its JSON; its
+// PDF passes veraPDF, in the flow and in a column; what it refuses, refused
+{
+    const json = {
+        title: "Sales", language: "en",
+        content: [
+            { lineChart: "Sales by month", subtitle: "thousands of dollars", categories: ["Jan", "Feb", "Mar", "Apr"],
+              highlight: 0, markers: true, yAxisTitle: "Sales", xAxisTitle: "2026", yAxisRange: [0, 30],
+              lines: [{ name: "Online", values: [12.5, 18, null, 31] }, { name: "Stores", values: [21, 20.5, 22, 21.5] }] },
+            { columns: [{ content: [{ lineChart: "", areaFilled: true, valueLabels: true, lines: [{ name: "A", values: [1, 3, 2] }] }] },
+                { content: [{ paragraph: "A rose, then fell." }] }] },
+        ],
+    };
+    const b = new DocumentBuilder({ title: "Sales", language: "en" });
+    b.lineChart("Sales by month", { subtitle: "thousands of dollars", categories: ["Jan", "Feb", "Mar", "Apr"], highlight: 0,
+        markers: true, yAxisTitle: "Sales", xAxisTitle: "2026", yAxisRange: [0, 30] })
+        .line("Online", [12.5, 18, null, 31]).line("Stores", [21, 20.5, 22, 21.5]);
+    const row = b.columns();
+    row.column().lineChart("", { areaFilled: true, valueLabels: true }).line("A", [1, 3, 2]);
+    row.column().paragraph("A rose, then fell.");
+    isDeepStrictEqual(b.toJSON(), json) ? pass("line chart: the builder's document is its JSON") : fail("line chart: builder", JSON.stringify(b.toJSON()));
+    const file = path.join(work, "line-chart.pdf");
+    fs.writeFileSync(file, await b.pdf());
+    verapdf("line-chart", file);
+    const line = { name: "A", values: [1, 2] };
+    const doc = (chart) => ({ title: "t", language: "en", content: [{ lineChart: "x", lines: [line], ...chart }] });
+    await refused("line-chart-in-header", { ...doc({}), header: [{ lineChart: "x", lines: [line] }] }, {},
+        "a line chart is not drawn in a header or a footer");
+    await refused("line-chart-highlight", doc({ highlight: 1 }), {}, "highlight: the index of a line, from 0 to 0");
+    await refused("line-chart-many-lines", doc({ lines: Array.from({ length: 11 }, () => line) }), {},
+        "11 lines, and a line chart has 10 at most");
+    await refused("line-chart-no-values", doc({ lines: [{ name: "A", values: [null] }] }), {}, "no values");
+    await refused("line-chart-more-values", doc({ categories: ["a"] }), {}, "2 values, and 1 categories");
+    await refused("line-chart-range", doc({ yAxisRange: [5, 5] }), {}, "yAxisRange: [from, to]");
+    await refused("line-chart-no-room", doc({ width: 40, height: 30 }), {}, "has no room for its plot");
+    await refused("line-chart-no-lines", doc({ lines: [] }), {}, "lines: the lines, a list of");
+}
+
 // 2f. Prepared fonts and images: the same PDF as their bytes give, at the
 // first pdf() and at the next; their bytes copied, so a change after does not
 // show; an image that cannot be read refused when a document draws it

@@ -132,6 +132,10 @@ const chart = b.barChart("Speed", { subtitle: "seconds", highlight: "lowest", re
 for (const r of [{ name: "A", time: 1.5 }]) chart.bar(r.name, r.time);
 parties.column().barChart("", { fractionDigits: 1, alt: "A and B" }).bar("A", 1).bar("B", 2);
 b.add({ barChart: "x", bars: [{ name: "A", value: 1 }], highlight: 0, width: 200, align: "center" });
+const sales = b.lineChart("Sales", { subtitle: "k$", categories: ["Q1", "Q2"], highlight: 0, markers: true, yAxisRange: [0, 10] });
+for (const r of [{ name: "A", values: [1, null] }]) sales.line(r.name, r.values);
+parties.column().lineChart("", { areaFilled: true, valueLabels: true, alt: "A rose" }).line("A", [1, 2]);
+b.add({ lineChart: "x", lines: [{ name: "A", values: [1] }], xAxisTitle: "t", yAxisTitle: "v", width: 200, height: 150, align: "center" });
 b.font("Mine", { regular: bytes, bold: bytes }).attach(bytes, "invoice.xml", { relationship: "Alternative" });
 b.paragraph([run("x", { font: "Mine", size: 9 }), link("here", "https://pdfjet.com")]);
 export const pdfBytes: Promise<Uint8Array<ArrayBuffer>> = b.pdf();
@@ -155,6 +159,11 @@ const WRONG_BUILDER = {
     "builder-bar-chart-highlight-word": `b.barChart("x", { highlight: "best" });`,
     "builder-bar-value-string": `b.barChart("x").bar("A", "1");`,
     "builder-bar-chart-without-bars": `b.add({ barChart: "x" });`,
+    "builder-line-chart-in-header": `b.header.lineChart("x");`,
+    "builder-line-values-strings": `b.lineChart("x").line("A", ["1"]);`,
+    "builder-line-chart-highlight-word": `b.lineChart("x", { highlight: "last" });`,
+    "builder-line-chart-range-one": `b.lineChart("x", { yAxisRange: [1] });`,
+    "builder-line-chart-without-lines": `b.add({ lineChart: "x" });`,
 };
 for (const [name, line] of Object.entries(WRONG_BUILDER)) {
     const [ok] = compiles(name, builderHead + line + "\n");

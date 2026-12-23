@@ -153,6 +153,54 @@ export interface BarChart {
     align?: Align;
 }
 
+/** A line of a line chart: its name, and a value for each category, null where it has none (a gap). */
+export interface LineOf {
+    name: string;
+    /** 1 to 500 values, less than 10^15 each way; no more than the categories, if given. */
+    values: (number | null)[];
+}
+
+/**
+ * A few lines over time, or over any categories in their order, left to right, on a light panel with a light
+ * horizontal grid. Each line is labeled at its right end with its name and its last value, so the chart needs no
+ * legend. One Figure, described from its data (each line's first, last and highest value) unless alt is given. Not
+ * in a header or a footer; never broken over pages.
+ */
+export interface LineChart {
+    /** The title, drawn at the top; "" for none. */
+    lineChart: string;
+    /** Drawn small and gray under the title: the unit of the values, say. */
+    subtitle?: string;
+    /** The names under the plot, left to right: years, months; up to 500. */
+    categories?: string[];
+    /** 1 to 10 lines. */
+    lines: LineOf[];
+    /** The line drawn navy, over the others, its label bold: its index, the first line 0. */
+    highlight?: number;
+    /** A dot at each value. */
+    markers?: boolean;
+    /** Each value written by its point, where the line leaves it room. */
+    valueLabels?: boolean;
+    /** The area between each line and 0 filled with a tint of its color. */
+    areaFilled?: boolean;
+    /** The title under the categories. */
+    xAxisTitle?: string;
+    /** The title up the left side of the plot. */
+    yAxisTitle?: string;
+    /**
+     * The range of the vertical axis, [from, to]; else that of the values, rounded to steps. A line is cut at the
+     * edge of the plot where a value is outside it, and the chart says how many are.
+     */
+    yAxisRange?: [number, number];
+    /** What the chart shows, for a screen reader: else its title, subtitle and each line's values. */
+    alt?: string;
+    /** Points: the width it is in unless given. */
+    width?: number;
+    /** Points: three quarters of its width unless given. */
+    height?: number;
+    align?: Align;
+}
+
 export interface Markdown {
     markdown: string;
 }
@@ -164,7 +212,7 @@ export interface PageBreak {
 }
 
 /** What a column holds: no page break or columns; a table on one page, not large. */
-export type ColumnElement = Heading | Paragraph | List | Table | Image | Barcode | BarChart | Markdown;
+export type ColumnElement = Heading | Paragraph | List | Table | Image | Barcode | BarChart | LineChart | Markdown;
 
 interface ColumnOf {
     content: ColumnElement[];
@@ -176,7 +224,18 @@ export interface Columns {
     columns: (ColumnOf & { width: number })[] | (ColumnOf & { width?: never })[];
 }
 
-export type Element = Heading | Paragraph | List | Table | Image | Barcode | BarChart | Markdown | PageBreak | Columns;
+export type Element =
+    | Heading
+    | Paragraph
+    | List
+    | Table
+    | Image
+    | Barcode
+    | BarChart
+    | LineChart
+    | Markdown
+    | PageBreak
+    | Columns;
 
 /** A page's header or footer: drawn on every page, skipped by screen readers. {page} and {pages} are filled in. */
 export type HeaderElement = Paragraph | Image | Barcode | Columns;
@@ -485,6 +544,7 @@ export type ImageOptions = ({ alt: string; decorative?: never } | { decorative: 
 };
 export type BarcodeOptions = { alt: string; errorCorrection?: "L" | "M" | "Q" | "H"; width?: number; align?: Align };
 export type BarChartOptions = Omit<BarChart, "barChart" | "bars">;
+export type LineChartOptions = Omit<LineChart, "lineChart" | "lines">;
 export type TableOptions = {
     /** A share of the width for each column: 6, 1, 2, 2. */
     widths?: number[];
@@ -509,6 +569,11 @@ export interface BarChartBuilder {
     bar(name: string, value: number): this;
 }
 
+/** A line chart's lines, added a line at a time. */
+export interface LineChartBuilder {
+    line(name: string, values: (number | null)[]): this;
+}
+
 /** What a column holds. */
 export interface ColumnContent {
     heading(text: BuilderText, level?: Heading["level"], options?: HeadingOptions): this;
@@ -519,6 +584,8 @@ export interface ColumnContent {
     barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
     /** A bar chart: bar() adds its bars, from the top. */
     barChart(title: string, options?: BarChartOptions): BarChartBuilder;
+    /** A line chart: line() adds its lines. */
+    lineChart(title: string, options?: LineChartOptions): LineChartBuilder;
     markdown(text: string): this;
     add(element: ColumnElement): this;
 }
@@ -550,6 +617,8 @@ export class DocumentBuilder {
     barcode(value: string, type: Barcode["type"], options: BarcodeOptions): this;
     /** A bar chart: bar() adds its bars, from the top. */
     barChart(title: string, options?: BarChartOptions): BarChartBuilder;
+    /** A line chart: line() adds its lines. */
+    lineChart(title: string, options?: LineChartOptions): LineChartBuilder;
     markdown(text: string): this;
     /** A row of columns, each a share of the width if widths are given. */
     columns(widths?: number[]): ColumnsBuilder;

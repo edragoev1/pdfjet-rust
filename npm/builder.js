@@ -76,6 +76,12 @@ class Content {
         return new BarChartBuilder(chart);
     }
 
+    lineChart(title, options = {}) {
+        const chart = { lineChart: title, lines: [], ...options };
+        this.add(chart);
+        return new LineChartBuilder(chart);
+    }
+
     markdown(text) {
         return this.add({ markdown: text });
     }
@@ -127,6 +133,17 @@ export class BarChartBuilder {
 
     bar(name, value) {
         this.chart.bars.push({ name, value });
+        return this;
+    }
+}
+
+export class LineChartBuilder {
+    constructor(chart) {
+        this.chart = chart;
+    }
+
+    line(name, values) {
+        this.chart.lines.push({ name, values: [...values] });
         return this;
     }
 }

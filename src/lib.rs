@@ -26,6 +26,7 @@ pub mod builtin_faces;
 pub mod bytes;
 pub mod cff_subset;
 pub mod characters;
+pub mod chart_scale;
 pub mod color_names;
 #[cfg(feature = "encryption")]
 pub mod crypto;
@@ -51,6 +52,7 @@ pub mod kerning;
 pub mod ligature;
 pub mod limits;
 pub mod line_breaking;
+pub mod line_chart;
 pub mod markdown;
 pub mod markdown_parser;
 pub mod markup;

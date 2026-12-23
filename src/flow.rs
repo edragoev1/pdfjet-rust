@@ -1,7 +1,7 @@
 //! PDFjet's JSON (../JSON-API.md, ../json-schema/pdfjet.schema.json) drawn
 //! on as many pages as it takes, always PDF/UA-1 and PDF/A-3a: one flow of
 //! headings, paragraphs of runs, lists, tables over pages, images, QR codes,
-//! bar charts and rows of columns, broken into pages as Markdown's flow breaks them
+//! bar and line charts and rows of columns, broken into pages as Markdown's flow breaks them
 //! (markdown.rs), the columns of a row read column by column, never
 //! broken over pages; the header and footer of every page drawn as
 //! artifacts, their {page} and {pages} filled in.
@@ -22,10 +22,12 @@ use crate::barcode::{BAR_HEIGHT, Kind, digits_size, draw_linear, linear, linear_
 use crate::bidi::{is_right_to_left_paragraph, reorder_visually_origins};
 use crate::big_table::{BigTable, TablePages};
 use crate::builtin_faces::{NORMAL_WIDTH, face_name};
+use crate::chart_scale::PlotFonts;
 use crate::draw::FontLoader;
 use crate::font::{Font, FontId, f, runes_of};
 use crate::image::{Image, read_image_with};
 use crate::line_breaking::next_character_break_at;
+use crate::line_chart::{Line, LineChart};
 use crate::markdown::{
     CODE_BACKGROUND, QUOTE_BAR_COLOR, TASK_BOX_COLOR, detached, draw_line_shape, fill_rect, rounded_box,
 };
@@ -1869,6 +1871,52 @@ impl<'a> Flow<'a> {
         Ok(())
     }
 
+    /// A line chart (line_chart.rs): `width` its own, the width it is in
+    /// unless given, aligned, and `height` its own, three quarters of its
+    /// width unless given, as the four ports' 400 by 300; never broken over
+    /// pages. Its text the body's face, the title and the highlighted line
+    /// the bold one
+    fn draw_line_chart(
+        &mut self,
+        pdf: &mut Pdf,
+        el: &Value,
+        x: f64,
+        width: f64,
+        may_break: bool,
+        path: &str,
+    ) -> Result<(), String> {
+        let chart = line_chart_of(el, path)?;
+        let points = |key: &str| -> Result<Option<f64>, String> {
+            match el.get(key) {
+                None => Ok(None),
+                Some(v) => v
+                    .as_f64()
+                    .filter(|v| *v > 0.0 && *v <= 14400.0)
+                    .map(Some)
+                    .ok_or_else(|| format!("{path}.{key}: points, more than 0 and at most 14400")),
+            }
+        };
+        let w = f(points("width")?.map_or(width, |w| w.min(width)));
+        let h = f(points("height")?.unwrap_or(0.75 * w));
+        let regular = self.face(pdf, &Look { bold: false, italic: false, ..self.body.clone() })?;
+        let bold = self.face(pdf, &Look { bold: true, italic: false, ..self.body.clone() })?;
+        let fonts =
+            PlotFonts { bold, regular, title_size: f(self.body.size * 1.15) as f32, size: self.body.size as f32 };
+        self.gap(f(self.body.size * 0.75));
+        if may_break {
+            self.ensure(h);
+        }
+        if !self.dry {
+            let cx = Self::image_x(el, x, width, w);
+            let y = self.y;
+            let mut p = Self::p(pdf, &mut self.pages, self.page);
+            chart.draw(&mut p, fonts, cx as f32, y as f32, w as f32, h as f32).map_err(|e| format!("{path}: {e}"))?;
+        }
+        self.y = f(self.y + h);
+        self.at_top = false;
+        Ok(())
+    }
+
     /// A barcode of bars: `width` the bars' (a module 0.75 points without
     /// it), the quiet zones a scanner needs kept clear beside them, all of
     /// it made smaller to fit; the digits under the bars in the body's
@@ -2209,6 +2257,11 @@ impl<'a> Flow<'a> {
                 return Err(format!("{path}: a bar chart is not drawn in a header or a footer"));
             }
             self.draw_bar_chart(pdf, el, x, width, may_break, path)
+        } else if o.contains_key("lineChart") {
+            if self.band.is_some() {
+                return Err(format!("{path}: a line chart is not drawn in a header or a footer"));
+            }
+            self.draw_line_chart(pdf, el, x, width, may_break, path)
         } else if o.contains_key("table") {
             if self.band.is_some() {
                 return Err(format!("{path}: a table is not drawn in a header or a footer"));
@@ -2252,7 +2305,8 @@ impl<'a> Flow<'a> {
             match PRO_ELEMENTS.iter().find(|(k, _)| o.contains_key(*k)) {
                 Some((k, why)) => Err(format!("{path}: {k}: {why}")),
                 None => Err(format!(
-                    "{path}: not an element of the JSON: heading, paragraph, list, table, image, barcode, barChart, markdown, pageBreak or columns"
+                    "{path}: not an element of the JSON: heading, paragraph, list, table, image, barcode, barChart, lineChart, markdown, pageBreak or \
+                     columns"
                 )),
             }
         }
@@ -2769,8 +2823,10 @@ fn columns_and_header(path: &str, given: usize, n: usize) -> String {
 }
 
 /// The keys that tell the core's elements
-const ELEMENTS: [&str; 10] =
-    ["heading", "paragraph", "list", "table", "image", "barcode", "barChart", "markdown", "pageBreak", "columns"];
+const ELEMENTS: [&str; 11] = [
+    "heading", "paragraph", "list", "table", "image", "barcode", "barChart", "lineChart", "markdown", "pageBreak",
+    "columns",
+];
 
 /// The most bars of a bar chart: a few to compare, not a table's rows
 const MAX_BARS: usize = 50;
@@ -2851,6 +2907,116 @@ fn bar_chart_of(el: &Value, path: &str) -> Result<BarChart, String> {
         reference,
         fraction_digits,
         alt: text("alt")?,
+    })
+}
+
+/// The most lines of a line chart, and the most values of a line: a few
+/// lines, each labeled at its end, over the categories of a page's width
+const MAX_LINES: usize = 10;
+const MAX_POINTS: usize = 500;
+
+/// The line chart of the element, its keys checked
+fn line_chart_of(el: &Value, path: &str) -> Result<LineChart, String> {
+    let text = |key: &str| -> Result<String, String> {
+        match el.get(key) {
+            None => Ok(String::new()),
+            Some(v) => v.as_str().map(String::from).ok_or_else(|| format!("{path}.{key}: a string")),
+        }
+    };
+    let flag = |key: &str| -> Result<bool, String> {
+        match el.get(key) {
+            None => Ok(false),
+            Some(v) => v.as_bool().ok_or_else(|| format!("{path}.{key}: true or false")),
+        }
+    };
+    let number = |v: &Value| v.as_f64().filter(|v| v.abs() < 1e15).map(|v| v as f32);
+    let title = el["lineChart"].as_str().ok_or_else(|| format!("{path}.lineChart: the title, a string"))?.to_string();
+    let categories = match el.get("categories") {
+        None => Vec::new(),
+        Some(v) => {
+            let list = v.as_array().filter(|c| c.len() <= MAX_POINTS).ok_or_else(|| {
+                format!("{path}.categories: the names under the plot, a list of {MAX_POINTS} at most")
+            })?;
+            let mut names = Vec::with_capacity(list.len());
+            for (i, c) in list.iter().enumerate() {
+                names.push(c.as_str().ok_or_else(|| format!("{path}.categories[{i}]: a string"))?.to_string());
+            }
+            names
+        }
+    };
+    let list = el.get("lines").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or_else(|| {
+        format!("{path}.lines: the lines, a list of {{ \"name\": \"...\", \"values\": [1.5, 2, null] }}")
+    })?;
+    if list.len() > MAX_LINES {
+        return Err(format!("{path}.lines: {} lines, and a line chart has {MAX_LINES} at most", list.len()));
+    }
+    let mut lines = Vec::with_capacity(list.len());
+    let mut any = false;
+    for (i, line) in list.iter().enumerate() {
+        let here = format!("{path}.lines[{i}]");
+        let name = line.get("name").and_then(Value::as_str).ok_or_else(|| format!("{here}.name: a string"))?;
+        let given = line
+            .get("values")
+            .and_then(Value::as_array)
+            .filter(|v| !v.is_empty() && v.len() <= MAX_POINTS)
+            .ok_or_else(|| format!("{here}.values: 1 to {MAX_POINTS} numbers, null where the line has none"))?;
+        if !categories.is_empty() && given.len() > categories.len() {
+            return Err(format!(
+                "{here}.values: {} values, and {} categories: a value for each category at most",
+                given.len(),
+                categories.len()
+            ));
+        }
+        let mut values = Vec::with_capacity(given.len());
+        for (j, v) in given.iter().enumerate() {
+            values.push(match v {
+                Value::Null => f32::NAN,
+                v => number(v).ok_or_else(|| format!("{here}.values[{j}]: a number, less than 10^15, or null"))?,
+            });
+        }
+        any = any || values.iter().any(|v| v.is_finite());
+        lines.push(Line { name: name.to_string(), values });
+    }
+    if !any {
+        return Err(format!("{path}.lines: no values: a line chart has a number to draw at least"));
+    }
+    let highlight = match el.get("highlight") {
+        None => None,
+        Some(v) => Some(
+            v.as_u64()
+                .filter(|&i| (i as usize) < lines.len())
+                .ok_or_else(|| format!("{path}.highlight: the index of a line, from 0 to {}", lines.len() - 1))?
+                as usize,
+        ),
+    };
+    let y_range = match el.get("yAxisRange") {
+        None => None,
+        Some(v) => {
+            let ends: Option<Vec<f32>> =
+                v.as_array().filter(|a| a.len() == 2).map(|a| a.iter().filter_map(number).collect());
+            match ends.as_deref() {
+                Some(&[lo, hi]) if hi > lo => Some((lo, hi)),
+                _ => {
+                    return Err(format!(
+                        "{path}.yAxisRange: [from, to], two numbers less than 10^15, the second more than the first"
+                    ));
+                }
+            }
+        }
+    };
+    Ok(LineChart {
+        title,
+        subtitle: text("subtitle")?,
+        x_axis_title: text("xAxisTitle")?,
+        y_axis_title: text("yAxisTitle")?,
+        alt: text("alt")?,
+        categories,
+        lines,
+        highlight,
+        markers: flag("markers")?,
+        value_labels: flag("valueLabels")?,
+        area_filled: flag("areaFilled")?,
+        y_range,
     })
 }
 
