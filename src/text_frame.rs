@@ -387,7 +387,8 @@ impl TextFrame {
 
     /// SetHeadingsWithTheirText: true puts one empty line of the grid above
     /// a heading (a paragraph of structure type H1 to H6), none at the top
-    /// of the frame or where an empty paragraph is already above it, and the
+    /// of the frame, where an empty paragraph is already above it, or above
+    /// a heading all smaller than the frame's main text, and the
     /// text under the heading on the next line, so a heading sits with the
     /// text it heads. And a row of larger text, a heading's or a word's,
     /// goes lower only for what its text needs past the room its line has
@@ -731,6 +732,7 @@ impl TextFrame {
                     && !self.empty_line_between
                     && !is_empty_paragraph(&self.paragraphs[pi])
                     && self.paragraphs.get(pi + 1).is_some_and(is_heading)
+                    && !self.smaller_heading(pi + 1)
                 {
                     self.next_index += 1;
                 }
@@ -748,6 +750,17 @@ impl TextFrame {
             self.line_index = 0;
         }
         bottom.max(self.row_bottom)
+    }
+
+    /// smallerHeading: whether the heading at the index is all smaller than
+    /// the text of the frame, of the grid: it sets off nothing, and the
+    /// empty line above it would look like a line of the text left out. Not
+    /// when the grid's text is itself a heading, a long title over a few
+    /// words
+    fn smaller_heading(&self, pi: usize) -> bool {
+        let Some(grid) = self.grid_line else { return false };
+        let size = self.line(grid).font_size;
+        !is_heading(&self.paragraphs[grid.0]) && self.paragraphs[pi].lines.iter().all(|l| l.font_size < size)
     }
 
     /// openRow: a row for the text line, on the next line of the grid, or

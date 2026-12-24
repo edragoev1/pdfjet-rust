@@ -523,6 +523,39 @@ fn headings_sit_with_their_text_on_the_grid() {
     }
 }
 
+/// No empty line above a heading all smaller than the main text (Write's
+/// page of 23 December 2026: a Heading 1 of 13 points in text of 24): it is
+/// on the next line, and the text after it on the next. One of the text's
+/// size has its line, one with a word as large too, and a smaller heading
+/// under a title longer than all the text.
+#[test]
+fn a_heading_smaller_than_the_text_has_no_empty_line_above_it() {
+    let (mut pdf, font) = pdf();
+    let line = |size: f64, text: &str| TextLine::new(font, size, text);
+    let mut rows_of = |size: f64, headings: Vec<Paragraph>| -> Vec<i64> {
+        let f = &pdf.fonts[font];
+        let step = f.get_body_height(size) + f.get_line_gap(size);
+        let grid_first = 50.0 + f.get_ascent(size);
+        let mut frame = TextFrame::new(headings);
+        frame.set_width(500.0);
+        frame.set_empty_line_between_paragraphs(false);
+        frame.set_headings_with_their_text(true);
+        let rows = baselines(&mut pdf, &mut frame, &[10.0]);
+        rows.iter().map(|y| ((y - grid_first) / step).round() as i64).collect()
+    };
+    let mut with = |h: Paragraph| {
+        rows_of(24.0, vec![paragraph(line(24.0, "some of the text")), h, paragraph(line(24.0, "more of the text"))])
+    };
+    assert_eq!(with(heading(line(13.0, "Smaller"), "H1")), [0, 1, 2]);
+    assert_eq!(with(heading(line(24.0, "As large"), "H1")), [0, 2, 3]);
+    let mut mixed = heading(line(13.0, "Smaller, "), "H1");
+    mixed.add(line(24.0, "not all"));
+    assert_eq!(with(mixed), [0, 2, 3]);
+    let title = heading(line(22.0, "A title longer than its text"), "H1");
+    let short = vec![title, paragraph(line(12.0, "Few words")), heading(line(16.0, "Then"), "H2")];
+    assert_eq!(rows_of(22.0, short), [0, 1, 3]);
+}
+
 /// With set_headings_with_their_text, a row of text smaller than the grid's
 /// under larger text takes no line more when its own height fits (Write's
 /// page of 23 December 2026: 32, 12 and 20 points); one of the grid's size,
