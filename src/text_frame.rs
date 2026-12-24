@@ -179,6 +179,11 @@ pub struct TextFrame {
     // set_first_row_hangs: the frame's first row just under its top, off
     // the grid; and whether the open row is that row
     first_row_hangs: bool,
+    // set_first_row_ascent: how far under the frame's top the baseline of a
+    // first row that hangs is at least; and how far the last one drawn
+    // needed to be for its own text
+    first_row_ascent: f64,
+    first_row_needs: f64,
     // set_empty_line_between_paragraphs: one empty line of the grid between
     // paragraphs, true unless set
     empty_line_between: bool,
@@ -256,6 +261,8 @@ impl TextFrame {
             line_spacing: 1.0,
             paragraph_gap: None,
             first_row_hangs: false,
+            first_row_ascent: 0.0,
+            first_row_needs: 0.0,
             empty_line_between: true,
             headings_with_text: false,
             long_words_fill: false,
@@ -365,6 +372,24 @@ impl TextFrame {
         self.first_row_hangs = hangs;
     }
 
+    /// SetFirstRowAscent: the baseline of a first row that hangs
+    /// (set_first_row_hangs) at least this far under the top of the frame,
+    /// lower than its text needs, and the grid of the rows after it as much
+    /// lower, so that the rows of frames side by side are level from the
+    /// first: each frame given the most that get_first_row_ascent tells of
+    /// them. 0, or NaN, for as low as its own text needs. Rust only.
+    pub fn set_first_row_ascent(&mut self, ascent: f64) {
+        self.first_row_ascent = if ascent > 0.0 { f(ascent) } else { 0.0 };
+    }
+
+    /// GetFirstRowAscent: how far under the top of the frame the baseline of
+    /// the first row had to be for its own text, whatever
+    /// set_first_row_ascent says, when the frame was last drawn, measured or
+    /// skipped; 0 when it had no row, or one that does not hang. Rust only.
+    pub fn get_first_row_ascent(&self) -> f64 {
+        self.first_row_needs
+    }
+
     /// A word longer than a row whose pieces are text lines joined with no
     /// space between (words of another language or style run on): true
     /// fills each row with it, its pieces one after another and broken
@@ -424,8 +449,17 @@ impl TextFrame {
     /// before, so that the baselines of a long text do not drift
     fn baseline_at(&self, fonts: &[Font], index: usize) -> f64 {
         let line = self.grid_ref();
-        let origin = f(self.y + fonts[line.font].get_ascent(line.font_size));
+        let origin = f(self.y + self.grid_ascent(fonts));
         f(origin + f(f(index as f64) * self.line_advance(fonts, line)))
+    }
+
+    // How far under the frame's top the first line of the grid is: the
+    // ascent of the grid's text, or lower (set_first_row_ascent)
+    fn grid_ascent(&self, fonts: &[Font]) -> f64 {
+        let line = self.grid_ref();
+        let ascent = fonts[line.font].get_ascent(line.font_size);
+        let hangs = self.first_row_hangs && self.paragraph_gap.is_none();
+        if hangs { ascent.max(self.first_row_ascent) } else { ascent }
     }
 
     /// placeFor: the line of the grid of the open row, and how far below it
@@ -440,7 +474,9 @@ impl TextFrame {
             return (self.row_base, f(self.row_shift + extra));
         }
         if self.row_hangs {
-            return (self.row_base, f(self.row_shift + extra.max(0.0)));
+            let g = self.grid_ref();
+            let lowered = f(self.grid_ascent(fonts) - fonts[g.font].get_ascent(g.font_size));
+            return (self.row_base, f(self.row_shift + f(extra - lowered).max(0.0)));
         }
         let room = f(f(f(self.row_empty as f64) * self.line_advance(fonts, self.grid_ref())) / 2.0);
         (self.row_base + self.lines_for(fonts, f(extra - room)), self.row_shift)
@@ -661,6 +697,7 @@ impl TextFrame {
         self.row_placed = false;
         self.first_row = false;
         self.row_hangs = false;
+        self.first_row_needs = 0.0;
         self.row_index = 0;
         self.next_index = 0;
         self.below_extra = 0.0;
@@ -1185,6 +1222,8 @@ impl TextFrame {
             // takes whole lines of the grid for
             self.below_extra = f(below + shift);
             self.shift = 0.0;
+            let g = self.grid_ref();
+            self.first_row_needs = f(fonts[g.font].get_ascent(g.font_size) + above.max(0.0));
         }
         let y_text = self.y_text;
         for k in 0..self.row.len() {

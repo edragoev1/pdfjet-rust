@@ -441,6 +441,48 @@ fn a_hanging_first_row_moves_with_its_size_and_the_rest_stay_on_the_grid() {
     assert!((lines - lines.round()).abs() < 0.001 && lines >= 1.0, "{rows:?}");
 }
 
+/// set_first_row_ascent: the first rows of two frames side by side on one
+/// baseline, the larger text's, the rows after them as much lower; no
+/// effect on a first row that is lower, or on one that does not hang.
+#[test]
+fn first_rows_of_frames_side_by_side_are_level() {
+    let (mut pdf, font) = pdf();
+    let two = |size: f64| {
+        let first = paragraph(TextLine::new(font, size, "First"));
+        let mut frame = TextFrame::new(vec![first, paragraph(TextLine::new(font, 12.0, "A longer text under it"))]);
+        frame.set_width(400.0);
+        frame.set_first_row_hangs(true);
+        frame
+    };
+    for large in [14.0, 20.0, 36.0, 60.0] {
+        let (mut left, mut right) = (two(large), two(12.0));
+        let own = baselines(&mut pdf, &mut left, &[10.0]);
+        let needs = left.get_first_row_ascent();
+        assert!((needs - pdf.fonts[font].get_ascent(large)).abs() < 0.01, "{large}: {needs}");
+        baselines(&mut pdf, &mut right, &[10.0]);
+        assert!((right.get_first_row_ascent() - pdf.fonts[font].get_ascent(12.0)).abs() < 0.01);
+        let (mut left, mut right) = (two(large), two(12.0));
+        left.set_first_row_ascent(needs);
+        right.set_first_row_ascent(needs);
+        let (l, r) = (baselines(&mut pdf, &mut left, &[10.0]), baselines(&mut pdf, &mut right, &[10.0]));
+        assert_eq!(l[0], own[0], "{large}: the larger as it was");
+        assert!((l[0] - r[0]).abs() < 0.01, "{large}: {l:?} {r:?}");
+        // Its own need told still; the row under it on the next line, no
+        // line skipped, and level with the other's or whole lines above
+        assert!((right.get_first_row_ascent() - pdf.fonts[font].get_ascent(12.0)).abs() < 0.01);
+        let step = pdf.fonts[font].get_body_height(12.0) + pdf.fonts[font].get_line_gap(12.0);
+        let mut plain = two(12.0);
+        let p = baselines(&mut pdf, &mut plain, &[10.0]);
+        assert!(((r[1] - r[0]) - (p[1] - p[0])).abs() < 0.01, "{large}: {r:?} {p:?}");
+        let lines = (l[1] - r[1]) / step;
+        assert!((lines - lines.round()).abs() < 0.001, "{large}: {l:?} {r:?}");
+        let mut off = two(12.0);
+        off.set_first_row_hangs(false);
+        off.set_first_row_ascent(needs);
+        assert!(baselines(&mut pdf, &mut off, &[10.0])[0] < r[0] - 0.5, "{large}");
+    }
+}
+
 /// set_empty_line_between_paragraphs(false) (Rust only, for PDFjet Write):
 /// the next paragraph on the next line of the grid, as a wrapped line, an
 /// empty paragraph the empty line, a larger heading on whole lines, and so
