@@ -63,7 +63,7 @@ with the one in the release notes: the module npm gave you is this source.
 | `tests`, `testdata` | Its tests, and the fonts they use in `testdata/fonts`, each with its license: IBM Plex Sans Arabic, Hebrew and Variable, and Source Sans 3 Italic, a variable .otf |
 | `examples` | Small programs: a JSON document to a PDF, a PDF read, and others |
 | `fonts` | IBM Plex Sans, IBM Plex Serif and Cascadia Mono, with their licenses: the variable fonts of Plex Sans (upright and italic) and Cascadia Mono (upright) built into the module, Plex Serif and Cascadia Mono's italics shipped in the npm package's `fonts` folder, and the static faces for the native engine |
-| `json-examples` | Documents as JSON (an invoice, a receipt, a report, barcodes, a bar chart, a line chart, Markdown), each with its PDF |
+| `json-examples` | Documents as JSON (an invoice, a receipt, a report, barcodes, a bar chart, a line chart, a donut chart, Markdown), each with its PDF |
 | `json-schema` | The JSON Schema of a document |
 | `npm` | The npm package `@pdfjet/core` |
 

@@ -201,6 +201,40 @@ export interface LineChart {
     align?: Align;
 }
 
+/** A slice of a donut chart: its name, its value, and its color, "#1a2b3c", unless the next of the chart's own. */
+export interface Slice {
+    name: string;
+    /** From 0, less than 10^15, in any unit: the chart works out the percentages. A value of 0 has no slice. */
+    value: number;
+    color?: string;
+}
+
+/**
+ * A donut chart, or a pie chart when hole is 0: each slice its value's share of the sum of the values, its percentage
+ * inside it and its name beside it, or in a legend under the circle. The percentages add up to 100. One Figure,
+ * described from its data (each slice's name and percentage) unless alt is given. Not in a header or a footer; never
+ * broken over pages.
+ */
+export interface DonutChart {
+    /** The title, drawn at the top; "" for none. */
+    donutChart: string;
+    /** Drawn small and gray under the title: what the whole is, say. */
+    subtitle?: string;
+    /** 1 to 20 slices, clockwise from the top; one value above 0 at least. */
+    slices: Slice[];
+    /** The hole's share of the circle, 0 to 0.9: 0.6 unless given, 0 for a pie chart. */
+    hole?: number;
+    /** Written in the hole: the total, say. A pie chart does not write it. */
+    centerText?: string;
+    /** The names and the percentages in rows under the circle, in place of the names beside it: for many slices. */
+    legend?: boolean;
+    /** What the chart shows, for a screen reader: else its title, subtitle and each slice's percentage. */
+    alt?: string;
+    /** Points, of the circle: half the width it is in unless given; less where the names beside it have no room. */
+    diameter?: number;
+    align?: Align;
+}
+
 export interface Markdown {
     markdown: string;
 }
@@ -212,7 +246,7 @@ export interface PageBreak {
 }
 
 /** What a column holds: no page break or columns; a table on one page, not large. */
-export type ColumnElement = Heading | Paragraph | List | Table | Image | Barcode | BarChart | LineChart | Markdown;
+export type ColumnElement = Heading | Paragraph | List | Table | Image | Barcode | BarChart | LineChart | DonutChart | Markdown;
 
 interface ColumnOf {
     content: ColumnElement[];
@@ -233,6 +267,7 @@ export type Element =
     | Barcode
     | BarChart
     | LineChart
+    | DonutChart
     | Markdown
     | PageBreak
     | Columns;
@@ -545,6 +580,7 @@ export type ImageOptions = ({ alt: string; decorative?: never } | { decorative: 
 export type BarcodeOptions = { alt: string; errorCorrection?: "L" | "M" | "Q" | "H"; width?: number; align?: Align };
 export type BarChartOptions = Omit<BarChart, "barChart" | "bars">;
 export type LineChartOptions = Omit<LineChart, "lineChart" | "lines">;
+export type DonutChartOptions = Omit<DonutChart, "donutChart" | "slices">;
 export type TableOptions = {
     /** A share of the width for each column: 6, 1, 2, 2. */
     widths?: number[];
@@ -574,6 +610,11 @@ export interface LineChartBuilder {
     line(name: string, values: (number | null)[]): this;
 }
 
+/** A donut chart's slices, added a slice at a time. */
+export interface DonutChartBuilder {
+    slice(name: string, value: number, color?: string): this;
+}
+
 /** What a column holds. */
 export interface ColumnContent {
     heading(text: BuilderText, level?: Heading["level"], options?: HeadingOptions): this;
@@ -586,6 +627,8 @@ export interface ColumnContent {
     barChart(title: string, options?: BarChartOptions): BarChartBuilder;
     /** A line chart: line() adds its lines. */
     lineChart(title: string, options?: LineChartOptions): LineChartBuilder;
+    /** A donut chart, or a pie chart with hole 0: slice() adds its slices. */
+    donutChart(title: string, options?: DonutChartOptions): DonutChartBuilder;
     markdown(text: string): this;
     add(element: ColumnElement): this;
 }
@@ -619,6 +662,8 @@ export class DocumentBuilder {
     barChart(title: string, options?: BarChartOptions): BarChartBuilder;
     /** A line chart: line() adds its lines. */
     lineChart(title: string, options?: LineChartOptions): LineChartBuilder;
+    /** A donut chart, or a pie chart with hole 0: slice() adds its slices. */
+    donutChart(title: string, options?: DonutChartOptions): DonutChartBuilder;
     markdown(text: string): this;
     /** A row of columns, each a share of the width if widths are given. */
     columns(widths?: number[]): ColumnsBuilder;

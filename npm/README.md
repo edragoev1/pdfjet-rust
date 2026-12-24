@@ -22,6 +22,7 @@ Every PDF, every time: there is nothing to turn on.
 - PNG, JPEG and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
 - Bar charts that compare a few values, as simple as a chart can be.
 - Line charts of a few lines over time, each labeled at its end: no legend to read.
+- Donut and pie charts of the shares of a whole, their percentages worked out.
 - Markdown, drawn as the rest of the document.
 
 **E-invoices** of ZUGFeRD, Factur-X and XRechnung, the Swiss QR-bill,
@@ -160,6 +161,7 @@ await writeFile(`invoice-${order.number}.pdf`, await doc.pdf());
 | `barcode(value, type, options)` | `"qr"`, `"code128"`, `"ean13"` or `"upca"`, with its `alt` |
 | `barChart(title, options?)` | a bar chart; `.bar(name, value)` adds each bar: `subtitle`, `highlight`, `reference` |
 | `lineChart(title, options?)` | a line chart; `.line(name, values)` adds each line: `categories`, `highlight`, `markers` |
+| `donutChart(title, options?)` | a donut or pie chart; `.slice(name, value)` adds each slice: `centerText`, `legend`, `hole` |
 | `markdown(text)` | Markdown, drawn as the rest of the document |
 | `pageBreak(page?)` | a new page, its size or orientation changed if given |
 | `header`, `footer` | on every page: `paragraph`, `image`, `barcode`, `columns` |
@@ -385,6 +387,7 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
 | Barcode | `{ "barcode": "https://acme.example/pay", "type": "qr", "alt": "Link to pay online" }` |
 | Bar chart | `{ "barChart": "Sales", "bars": [{ "name": "North", "value": 23507 }], "highlight": "highest" }` |
 | Line chart | `{ "lineChart": "Sales", "categories": ["Q1", "Q2"], "lines": [{ "name": "North", "values": [12, 18] }] }` |
+| Donut chart | `{ "donutChart": "Sales", "slices": [{ "name": "North", "value": 12 }, { "name": "South", "value": 18 }] }` |
 | Markdown | `{ "markdown": "Some **bold** and a [link](https://pdfjet.com)." }` |
 | Columns | `{ "columns": [{ "width": 2, "content": [] }, { "width": 1, "content": [] }] }` |
 | Page break | `{ "pageBreak": true }` |
@@ -443,6 +446,18 @@ const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
   counted under the plot. `height` is three quarters of the width unless
   given. A screen reader hears each line's first, last and highest value,
   or its `alt`. Not in a header or a footer.
+- **Donut charts** show the shares of a whole, 1 to 20 slices clockwise
+  from the top. The title is the `donutChart`; each slice is
+  `{ "name", "value" }`, its value in any unit: the chart works out the
+  percentages, and they add up to 100. A slice takes the next of the
+  chart's own colors unless it has a `color`. Its name is beside the
+  circle; `"legend": true` puts the names and the percentages under it, for
+  many slices or small ones. `centerText` is written in the hole (the
+  total); `hole` is its share of the circle, 0.6 unless given, and 0 makes
+  a pie chart. `diameter` is the circle's, half the width it is in unless
+  given, and less where the names have no room beside it. A screen reader
+  hears each slice's name and percentage, or its `alt`. Not in a header or
+  a footer.
 - **Columns** put elements side by side, as a letterhead or an address
   beside the dates, or small tables (a year's months); a row of columns
   stays on one page.

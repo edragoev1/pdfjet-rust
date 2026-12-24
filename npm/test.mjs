@@ -549,6 +549,41 @@ await refused("images-let-go", invoice, {}, 'no image "logo" was given');
     await refused("line-chart-no-lines", doc({ lines: [] }), {}, "lines: the lines, a list of");
 }
 
+// A donut chart, as the line chart above
+{
+    const json = {
+        title: "Fruit", language: "en",
+        content: [
+            { donutChart: "Fruit sold", subtitle: "this week", centerText: "100 crates",
+              slices: [{ name: "Apples", value: 25 }, { name: "Plums", value: 0 }, { name: "Bananas", value: 75, color: "#edc949" }] },
+            { columns: [{ content: [{ donutChart: "", hole: 0, legend: true, slices: [{ name: "Yes", value: 2 }, { name: "No", value: 1 }] }] },
+                { content: [{ paragraph: "Two of three said yes." }] }] },
+        ],
+    };
+    const b = new DocumentBuilder({ title: "Fruit", language: "en" });
+    b.donutChart("Fruit sold", { subtitle: "this week", centerText: "100 crates" })
+        .slice("Apples", 25).slice("Plums", 0).slice("Bananas", 75, "#edc949");
+    const row = b.columns();
+    row.column().donutChart("", { hole: 0, legend: true }).slice("Yes", 2).slice("No", 1);
+    row.column().paragraph("Two of three said yes.");
+    isDeepStrictEqual(b.toJSON(), json) ? pass("donut chart: the builder's document is its JSON") : fail("donut chart: builder", JSON.stringify(b.toJSON()));
+    const file = path.join(work, "donut-chart.pdf");
+    fs.writeFileSync(file, await b.pdf());
+    verapdf("donut-chart", file);
+    const slice = { name: "A", value: 1 };
+    const doc = (chart) => ({ title: "t", language: "en", content: [{ donutChart: "x", slices: [slice], ...chart }] });
+    await refused("donut-chart-in-header", { ...doc({}), header: [{ donutChart: "x", slices: [slice] }] }, {},
+        "a donut chart is not drawn in a header or a footer");
+    await refused("donut-chart-many-slices", doc({ slices: Array.from({ length: 21 }, () => slice) }), {},
+        "21 slices, and a donut chart has 20 at most");
+    await refused("donut-chart-no-slices", doc({ slices: [] }), {}, "slices: the slices, a list of");
+    await refused("donut-chart-negative", doc({ slices: [{ name: "A", value: -1 }] }), {}, "value: a number from 0");
+    await refused("donut-chart-all-zero", doc({ slices: [{ name: "A", value: 0 }] }), {}, "no value above 0");
+    await refused("donut-chart-color", doc({ slices: [{ name: "A", value: 1, color: "red" }] }), {}, "slices[0].color");
+    await refused("donut-chart-hole", doc({ hole: 1 }), {}, "hole: its share of the circle");
+    await refused("donut-chart-diameter", doc({ diameter: 0 }), {}, "diameter: points, more than 0");
+}
+
 // 2f. Prepared fonts and images: the same PDF as their bytes give, at the
 // first pdf() and at the next; their bytes copied, so a change after does not
 // show; an image that cannot be read refused when a document draws it

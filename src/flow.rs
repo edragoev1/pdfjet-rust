@@ -1,7 +1,7 @@
 //! PDFjet's JSON (../JSON-API.md, ../json-schema/pdfjet.schema.json) drawn
 //! on as many pages as it takes, always PDF/UA-1 and PDF/A-3a: one flow of
 //! headings, paragraphs of runs, lists, tables over pages, images, QR codes,
-//! bar and line charts and rows of columns, broken into pages as Markdown's flow breaks them
+//! bar, line and donut charts and rows of columns, broken into pages as Markdown's flow breaks them
 //! (markdown.rs), the columns of a row read column by column, never
 //! broken over pages; the header and footer of every page drawn as
 //! artifacts, their {page} and {pages} filled in.
@@ -22,7 +22,8 @@ use crate::barcode::{BAR_HEIGHT, Kind, digits_size, draw_linear, linear, linear_
 use crate::bidi::{is_right_to_left_paragraph, reorder_visually_origins};
 use crate::big_table::{BigTable, TablePages};
 use crate::builtin_faces::{NORMAL_WIDTH, face_name};
-use crate::chart_scale::PlotFonts;
+use crate::chart_scale::{PlotFonts, subtitle_size};
+use crate::donut_chart::{DonutChart, DonutFonts, Slice};
 use crate::draw::FontLoader;
 use crate::font::{Font, FontId, f, runes_of};
 use crate::image::{Image, read_image_with};
@@ -1927,6 +1928,87 @@ impl<'a> Flow<'a> {
         Ok(())
     }
 
+    /// A donut chart (donut_chart.rs): the `diameter` of its circle its own,
+    /// half the width it is in unless given; made smaller when its names,
+    /// beside the circle, have no room in the width, and, unless it is
+    /// given, when the chart is taller than a page's room; the chart, its
+    /// names and all, aligned, its title from its left edge; never broken
+    /// over pages. Its text the body's face, the title, the percentages and
+    /// the text in the hole the bold one
+    fn draw_donut_chart(
+        &mut self,
+        pdf: &mut Pdf,
+        el: &Value,
+        x: f64,
+        width: f64,
+        may_break: bool,
+        path: &str,
+    ) -> Result<(), String> {
+        let chart = donut_chart_of(el, path)?;
+        let diameter = match el.get("diameter") {
+            None => None,
+            Some(v) => Some(
+                v.as_f64()
+                    .filter(|d| *d > 0.0 && *d <= 14400.0)
+                    .ok_or_else(|| format!("{path}.diameter: points, more than 0 and at most 14400"))?,
+            ),
+        };
+        let regular = self.face(pdf, &Look { bold: false, italic: false, ..self.body.clone() })?;
+        let bold = self.face(pdf, &Look { bold: true, italic: false, ..self.body.clone() })?;
+        let size = self.body.size as f32;
+        let plot = PlotFonts { bold, regular, title_size: f(self.body.size * 1.15) as f32, size };
+        let fonts = DonutFonts {
+            bold,
+            regular,
+            title_size: plot.title_size,
+            subtitle_size: subtitle_size(plot),
+            size,
+            percent_size: 0.9 * size,
+        };
+        // The radius, made smaller by half of what the chart is too large by
+        // until it fits: a name is shortened as the circle gets smaller
+        let room = f(self.bottom() - self.top()) as f32;
+        let mut radius = diameter.map_or(0.5 * width, |d| d.min(width)) as f32 / 2.0;
+        let [left, top, right, bottom] = loop {
+            let bounds = chart.measure(&pdf.fonts, fonts, 0.0, 0.0, radius);
+            let wide = bounds[2] - bounds[0] - width as f32;
+            let tall = bounds[3] - bounds[1] - room;
+            if tall > 0.01 && diameter.is_some() && wide <= 0.01 {
+                return Err(format!(
+                    "{path}.diameter: the chart is {:.0} points tall, taller than a page's room, {room}",
+                    bounds[3] - bounds[1]
+                ));
+            }
+            let over = if diameter.is_some() { wide } else { wide.max(tall) };
+            if over <= 0.01 {
+                break bounds;
+            }
+            radius -= (over / 2.0).max(0.05);
+            if radius < 1.5 * size {
+                let legend = if chart.legend { "" } else { "; \"legend\": true puts them under it" };
+                return Err(format!("{path}: a donut chart has no room for its circle and its names here{legend}"));
+            }
+        };
+        let (w, h) = (f((right - left) as f64), f((bottom - top) as f64));
+        self.gap(f(self.body.size * 0.75));
+        if may_break {
+            self.ensure(h);
+        }
+        if !self.dry {
+            let cx = Self::image_x(el, x, width, w) as f32;
+            let y = self.y as f32;
+            // The title as wide as the room to its right
+            let title_room = (x + width) as f32 - cx;
+            let mut p = Self::p(pdf, &mut self.pages, self.page);
+            chart
+                .draw(&mut p, fonts, cx - left, y - top, radius, cx, title_room)
+                .map_err(|e| format!("{path}: {e}"))?;
+        }
+        self.y = f(self.y + h);
+        self.at_top = false;
+        Ok(())
+    }
+
     /// A barcode of bars: `width` the bars' (a module 0.75 points without
     /// it), the quiet zones a scanner needs kept clear beside them, all of
     /// it made smaller to fit; the digits under the bars in the body's
@@ -2272,6 +2354,11 @@ impl<'a> Flow<'a> {
                 return Err(format!("{path}: a line chart is not drawn in a header or a footer"));
             }
             self.draw_line_chart(pdf, el, x, width, may_break, path)
+        } else if o.contains_key("donutChart") {
+            if self.band.is_some() {
+                return Err(format!("{path}: a donut chart is not drawn in a header or a footer"));
+            }
+            self.draw_donut_chart(pdf, el, x, width, may_break, path)
         } else if o.contains_key("table") {
             if self.band.is_some() {
                 return Err(format!("{path}: a table is not drawn in a header or a footer"));
@@ -2315,8 +2402,8 @@ impl<'a> Flow<'a> {
             match PRO_ELEMENTS.iter().find(|(k, _)| o.contains_key(*k)) {
                 Some((k, why)) => Err(format!("{path}: {k}: {why}")),
                 None => Err(format!(
-                    "{path}: not an element of the JSON: heading, paragraph, list, table, image, barcode, barChart, lineChart, markdown, pageBreak or \
-                     columns"
+                    "{path}: not an element of the JSON: heading, paragraph, list, table, image, barcode, barChart, lineChart, donutChart, \
+                     markdown, pageBreak or columns"
                 )),
             }
         }
@@ -2840,9 +2927,9 @@ fn columns_and_header(path: &str, given: usize, n: usize) -> String {
 }
 
 /// The keys that tell the core's elements
-const ELEMENTS: [&str; 11] = [
-    "heading", "paragraph", "list", "table", "image", "barcode", "barChart", "lineChart", "markdown", "pageBreak",
-    "columns",
+const ELEMENTS: [&str; 12] = [
+    "heading", "paragraph", "list", "table", "image", "barcode", "barChart", "lineChart", "donutChart", "markdown",
+    "pageBreak", "columns",
 ];
 
 /// The most bars of a bar chart: a few to compare, not a table's rows
@@ -3035,6 +3122,68 @@ fn line_chart_of(el: &Value, path: &str) -> Result<LineChart, String> {
         area_filled: flag("areaFilled")?,
         y_range,
     })
+}
+
+/// The most slices of a donut chart: shares of a whole that can be told apart
+const MAX_SLICES: usize = 20;
+
+/// The donut chart of the element, its keys checked
+fn donut_chart_of(el: &Value, path: &str) -> Result<DonutChart, String> {
+    let text = |key: &str| -> Result<String, String> {
+        match el.get(key) {
+            None => Ok(String::new()),
+            Some(v) => v.as_str().map(String::from).ok_or_else(|| format!("{path}.{key}: a string")),
+        }
+    };
+    let title = el["donutChart"].as_str().ok_or_else(|| format!("{path}.donutChart: the title, a string"))?.to_string();
+    let list = el
+        .get("slices")
+        .and_then(Value::as_array)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("{path}.slices: the slices, a list of {{ \"name\": \"...\", \"value\": 1.5 }}"))?;
+    if list.len() > MAX_SLICES {
+        return Err(format!("{path}.slices: {} slices, and a donut chart has {MAX_SLICES} at most", list.len()));
+    }
+    let mut slices = Vec::with_capacity(list.len());
+    for (i, slice) in list.iter().enumerate() {
+        let here = format!("{path}.slices[{i}]");
+        let name = slice.get("name").and_then(Value::as_str).ok_or_else(|| format!("{here}.name: a string"))?;
+        let value = slice
+            .get("value")
+            .and_then(Value::as_f64)
+            .filter(|v| (0.0..1e15).contains(v))
+            .ok_or_else(|| format!("{here}.value: a number from 0, less than 10^15"))?;
+        let color = match slice.get("color") {
+            None => None,
+            Some(v) => Some(color_of(v).ok_or_else(|| format!("{here}.color: a color as \"#1a2b3c\""))?),
+        };
+        slices.push(Slice { name: name.to_string(), value: value as f32, color });
+    }
+    let hole = match el.get("hole") {
+        None => 0.6,
+        Some(v) => v
+            .as_f64()
+            .filter(|h| (0.0..=0.9).contains(h))
+            .ok_or_else(|| format!("{path}.hole: its share of the circle, from 0, a pie chart, to 0.9"))?
+            as f32,
+    };
+    let legend = match el.get("legend") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| format!("{path}.legend: true or false"))?,
+    };
+    let chart = DonutChart {
+        title,
+        subtitle: text("subtitle")?,
+        center_text: text("centerText")?,
+        alt: text("alt")?,
+        slices,
+        hole,
+        legend,
+    };
+    if !chart.has_slices() {
+        return Err(format!("{path}.slices: no value above 0: a donut chart has one to draw at least"));
+    }
+    Ok(chart)
 }
 
 const PRO_ELEMENTS: [(&str, &str); 1] = [("epcQrCode", "the EPC QR code of a SEPA credit transfer is PDFjet Pro's")];

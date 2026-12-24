@@ -34,6 +34,7 @@ pub mod decompressor;
 #[cfg(feature = "encryption")]
 mod decryptor;
 pub mod document;
+pub mod donut_chart;
 pub mod draw;
 pub mod draw_api;
 pub mod draw_text;

@@ -82,6 +82,12 @@ class Content {
         return new LineChartBuilder(chart);
     }
 
+    donutChart(title, options = {}) {
+        const chart = { donutChart: title, slices: [], ...options };
+        this.add(chart);
+        return new DonutChartBuilder(chart);
+    }
+
     markdown(text) {
         return this.add({ markdown: text });
     }
@@ -144,6 +150,17 @@ export class LineChartBuilder {
 
     line(name, values) {
         this.chart.lines.push({ name, values: [...values] });
+        return this;
+    }
+}
+
+export class DonutChartBuilder {
+    constructor(chart) {
+        this.chart = chart;
+    }
+
+    slice(name, value, color) {
+        this.chart.slices.push(color === undefined ? { name, value } : { name, value, color });
         return this;
     }
 }

@@ -136,6 +136,10 @@ const sales = b.lineChart("Sales", { subtitle: "k$", categories: ["Q1", "Q2"], h
 for (const r of [{ name: "A", values: [1, null] }]) sales.line(r.name, r.values);
 parties.column().lineChart("", { areaFilled: true, valueLabels: true, alt: "A rose" }).line("A", [1, 2]);
 b.add({ lineChart: "x", lines: [{ name: "A", values: [1] }], xAxisTitle: "t", yAxisTitle: "v", width: 200, height: 150, align: "center" });
+const fruit = b.donutChart("Fruit", { subtitle: "this week", centerText: "100 crates", hole: 0.5, legend: true });
+for (const r of [{ name: "A", value: 25 }]) fruit.slice(r.name, r.value);
+parties.column().donutChart("", { hole: 0, alt: "Mostly A" }).slice("A", 3).slice("B", 1, "#1a2b3c");
+b.add({ donutChart: "x", slices: [{ name: "A", value: 1, color: "#1a2b3c" }], diameter: 200, align: "center" });
 b.font("Mine", { regular: bytes, bold: bytes }).attach(bytes, "invoice.xml", { relationship: "Alternative" });
 b.paragraph([run("x", { font: "Mine", size: 9 }), link("here", "https://pdfjet.com")]);
 export const pdfBytes: Promise<Uint8Array<ArrayBuffer>> = b.pdf();
@@ -164,6 +168,10 @@ const WRONG_BUILDER = {
     "builder-line-chart-highlight-word": `b.lineChart("x", { highlight: "last" });`,
     "builder-line-chart-range-one": `b.lineChart("x", { yAxisRange: [1] });`,
     "builder-line-chart-without-lines": `b.add({ lineChart: "x" });`,
+    "builder-donut-chart-in-header": `b.header.donutChart("x");`,
+    "builder-slice-value-string": `b.donutChart("x").slice("A", "1");`,
+    "builder-donut-chart-legend-word": `b.donutChart("x", { legend: "right" });`,
+    "builder-donut-chart-without-slices": `b.add({ donutChart: "x" });`,
 };
 for (const [name, line] of Object.entries(WRONG_BUILDER)) {
     const [ok] = compiles(name, builderHead + line + "\n");

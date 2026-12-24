@@ -803,6 +803,80 @@
         }
       }
     },
+    "donutChart": {
+      "description": "A donut chart, or a pie chart when hole is 0: each slice its value's share of the sum of the values, its percentage inside it and its name beside it, or in a legend under the circle. One Figure, described from its data unless alt is given. Not in a header or a footer; never broken over pages.",
+      "type": "object",
+      "required": [
+        "donutChart",
+        "slices"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "donutChart": {
+          "type": "string",
+          "description": "The title, drawn at the top; \"\" for none."
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Drawn small and gray under the title: what the whole is, say."
+        },
+        "slices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "description": "Clockwise from the top; one value above 0 at least.",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number",
+                "minimum": 0,
+                "exclusiveMaximum": 1000000000000000.0,
+                "description": "Any unit: the percentages are the chart's to work out. A value of 0 has no slice."
+              },
+              "color": {
+                "$ref": "#/$defs/color"
+              }
+            }
+          }
+        },
+        "hole": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.9,
+          "description": "The hole's share of the circle: 0.6 unless given, 0 for a pie chart."
+        },
+        "centerText": {
+          "type": "string",
+          "description": "Written in the hole: the total, say. A pie chart does not write it."
+        },
+        "legend": {
+          "type": "boolean",
+          "description": "The names and the percentages in rows under the circle, in place of the names beside it: for many slices, or small ones."
+        },
+        "alt": {
+          "type": "string",
+          "description": "What the chart shows, for a screen reader: else its title, subtitle, the text in its hole and each slice's percentage."
+        },
+        "diameter": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 14400,
+          "description": "Points, of the circle: half the width it is in unless given; less where the names beside it have no room."
+        },
+        "align": {
+          "$ref": "#/$defs/align"
+        }
+      }
+    },
     "markdown": {
       "type": "object",
       "required": [
@@ -884,6 +958,11 @@
         {
           "required": [
             "lineChart"
+          ]
+        },
+        {
+          "required": [
+            "donutChart"
           ]
         },
         {
@@ -971,6 +1050,16 @@
         {
           "if": {
             "required": [
+              "donutChart"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/donutChart"
+          }
+        },
+        {
+          "if": {
+            "required": [
               "markdown"
             ]
           },
@@ -1023,7 +1112,7 @@
       }
     },
     "block": {
-      "description": "One element, told by its key: heading, paragraph, list, table, image, barcode, barChart, lineChart, markdown, pageBreak, columns.",
+      "description": "One element, told by its key: heading, paragraph, list, table, image, barcode, barChart, lineChart, donutChart, markdown, pageBreak, columns.",
       "type": "object",
       "anyOf": [
         {
@@ -1064,6 +1153,11 @@
         {
           "required": [
             "lineChart"
+          ]
+        },
+        {
+          "required": [
+            "donutChart"
           ]
         },
         {
@@ -1161,6 +1255,16 @@
           },
           "then": {
             "$ref": "#/$defs/lineChart"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "donutChart"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/donutChart"
           }
         },
         {
