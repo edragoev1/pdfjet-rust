@@ -396,7 +396,7 @@ fn set_paragraph_gap_is_from_the_text_in_any_font_and_size() {
     }
 }
 
-/// set_first_row_hangs (Rust only, for PDFjet Write): the first row of a
+/// set_word_processor_layout (Rust only, for PDFjet Write): the first row of a
 /// frame just under its top, as low as its largest text needs, at every
 /// size; the rows after it back on the grid, under it
 #[test]
@@ -417,7 +417,7 @@ fn a_hanging_first_row_moves_with_its_size_and_the_rest_stay_on_the_grid() {
         let mut frame =
             TextFrame::new(vec![first, paragraph(TextLine::new(font, 12.0, "The text under it, on the grid."))]);
         frame.set_width(400.0);
-        frame.set_first_row_hangs(true);
+        frame.set_word_processor_layout(true);
         let rows = baselines(&mut pdf, &mut frame, &[10.0]);
         assert_eq!(rows.len(), 2, "{big}: {rows:?}");
         // Just under the top: at the ascent of the largest text, never lower
@@ -426,10 +426,10 @@ fn a_hanging_first_row_moves_with_its_size_and_the_rest_stay_on_the_grid() {
         assert!(rows[0] >= last, "{big}: moves down as the size grows");
         last = rows[0];
         // The next paragraph on a line of the grid, below the first row's
-        // text by at least half the empty line, as after any larger row
+        // text but for the room fonts keep for accents, 0.15 of the size
         let lines = (rows[1] - grid_first) / step;
         assert!((lines - lines.round()).abs() < 0.001, "{big}: {} off the grid", rows[1]);
-        assert!(rows[1] - a[0] >= rows[0] + d[k] + step / 2.0 - 0.01, "{big}: {rows:?}");
+        assert!(rows[1] - a[0] >= rows[0] + d[k] - 0.15 * 12.0 - 0.01, "{big}: {rows:?}");
     }
     // Off, as before: a first row of larger text goes lower by whole lines
     let mut first = paragraph(TextLine::new(font, 12.0, "Hello "));
@@ -451,7 +451,7 @@ fn first_rows_of_frames_side_by_side_are_level() {
         let first = paragraph(TextLine::new(font, size, "First"));
         let mut frame = TextFrame::new(vec![first, paragraph(TextLine::new(font, 12.0, "A longer text under it"))]);
         frame.set_width(400.0);
-        frame.set_first_row_hangs(true);
+        frame.set_word_processor_layout(true);
         frame
     };
     for large in [14.0, 20.0, 36.0, 60.0] {
@@ -477,13 +477,13 @@ fn first_rows_of_frames_side_by_side_are_level() {
         let lines = (l[1] - r[1]) / step;
         assert!((lines - lines.round()).abs() < 0.001, "{large}: {l:?} {r:?}");
         let mut off = two(12.0);
-        off.set_first_row_hangs(false);
+        off.set_word_processor_layout(false);
         off.set_first_row_ascent(needs);
         assert!(baselines(&mut pdf, &mut off, &[10.0])[0] < r[0] - 0.5, "{large}");
     }
 }
 
-/// set_empty_line_between_paragraphs(false) (Rust only, for PDFjet Write):
+/// set_word_processor_layout (Rust only, for PDFjet Write):
 /// the next paragraph on the next line of the grid, as a wrapped line, an
 /// empty paragraph the empty line, a larger heading on whole lines, and so
 /// every row on the grid at every line spacing
@@ -504,7 +504,7 @@ fn without_the_empty_line_the_rows_stay_on_the_grid() {
         ]);
         frame.set_width(400.0);
         frame.set_line_spacing(spacing);
-        frame.set_empty_line_between_paragraphs(false);
+        frame.set_word_processor_layout(true);
         let rows = baselines(&mut pdf, &mut frame, &[10.0]);
         let lines: Vec<f64> = rows.iter().map(|y| (y - grid_first) / step).collect();
         for l in &lines {
@@ -526,10 +526,10 @@ fn heading(line: TextLine, tag: &str) -> Paragraph {
     p
 }
 
-/// set_headings_with_their_text (Rust only, for PDFjet Write): an empty
+/// set_word_processor_layout (Rust only, for PDFjet Write): an empty
 /// line of the grid above a heading, none at the top or after an empty
 /// paragraph, the text under it on the next line, a word a little larger
-/// on its line; every row on the grid
+/// on its line; every row on the grid but the first, which hangs
 #[test]
 fn headings_sit_with_their_text_on_the_grid() {
     let (mut pdf, font) = pdf();
@@ -551,11 +551,10 @@ fn headings_sit_with_their_text_on_the_grid() {
         ]);
         frame.set_width(400.0);
         frame.set_line_spacing(spacing);
-        frame.set_empty_line_between_paragraphs(false);
-        frame.set_headings_with_their_text(true);
+        frame.set_word_processor_layout(true);
         let rows = baselines(&mut pdf, &mut frame, &[10.0]);
         let lines: Vec<f64> = rows.iter().map(|y| (y - grid_first) / step).collect();
-        for l in &lines {
+        for l in &lines[1..] {
             assert!((l - l.round()).abs() < 0.001, "{spacing}: off the grid {lines:?}");
         }
         let at: Vec<i64> = lines.iter().map(|l| l.round() as i64).collect();
@@ -580,8 +579,7 @@ fn a_heading_smaller_than_the_text_has_no_empty_line_above_it() {
         let grid_first = 50.0 + f.get_ascent(size);
         let mut frame = TextFrame::new(headings);
         frame.set_width(500.0);
-        frame.set_empty_line_between_paragraphs(false);
-        frame.set_headings_with_their_text(true);
+        frame.set_word_processor_layout(true);
         let rows = baselines(&mut pdf, &mut frame, &[10.0]);
         rows.iter().map(|y| ((y - grid_first) / step).round() as i64).collect()
     };
@@ -598,10 +596,10 @@ fn a_heading_smaller_than_the_text_has_no_empty_line_above_it() {
     assert_eq!(rows_of(22.0, short), [0, 1, 3]);
 }
 
-/// With set_headings_with_their_text, a row of text smaller than the grid's
+/// With set_word_processor_layout, a row of text smaller than the grid's
 /// under larger text takes no line more when its own height fits (Write's
 /// page of 23 December 2026: 32, 12 and 20 points); one of the grid's size,
-/// or with a word of it, still does, and so does the frame without it. A
+/// or with a word of it, still does. A
 /// first row of smaller text hangs no higher than it did.
 #[test]
 fn smaller_text_under_larger_takes_no_line_it_does_not_need() {
@@ -609,7 +607,7 @@ fn smaller_text_under_larger_takes_no_line_it_does_not_need() {
     let f = &pdf.fonts[font];
     let step = f.get_body_height(20.0) + f.get_line_gap(20.0);
     let grid_first = 50.0 + f.get_ascent(20.0);
-    let mut lines_under = |sizes: &[f64], large: f64, on: bool| -> i64 {
+    let mut lines_under = |sizes: &[f64], large: f64| -> i64 {
         let mut under = paragraph(TextLine::new(font, sizes[0], "under"));
         for size in &sizes[1..] {
             under.add(TextLine::new(font, *size, "it"));
@@ -621,9 +619,7 @@ fn smaller_text_under_larger_takes_no_line_it_does_not_need() {
             paragraph(TextLine::new(font, 20.0, "Most of the text, the grid's")),
         ]);
         frame.set_width(400.0);
-        frame.set_first_row_hangs(true);
-        frame.set_empty_line_between_paragraphs(false);
-        frame.set_headings_with_their_text(on);
+        frame.set_word_processor_layout(true);
         let rows = baselines(&mut pdf, &mut frame, &[10.0]);
         assert_eq!(rows.len(), 4, "{rows:?}");
         let at: Vec<f64> = rows.iter().map(|y| (y - grid_first) / step).collect();
@@ -632,15 +628,14 @@ fn smaller_text_under_larger_takes_no_line_it_does_not_need() {
         assert_eq!((at[3] - at[2]).round(), 1.0, "the row after: {at:?}");
         (at[2] - at[1]).round() as i64
     };
-    assert_eq!(lines_under(&[12.0], 32.0, true), 1, "12 under 32");
-    assert_eq!(lines_under(&[20.0], 32.0, true), 2, "20 under 32");
-    assert_eq!(lines_under(&[12.0, 20.0], 32.0, true), 2, "12 and 20 under 32");
-    assert_eq!(lines_under(&[12.0], 32.0, false), 2, "without the setting");
+    assert_eq!(lines_under(&[12.0], 32.0), 1, "12 under 32");
+    assert_eq!(lines_under(&[20.0], 32.0), 2, "20 under 32");
+    assert_eq!(lines_under(&[12.0, 20.0], 32.0), 2, "12 and 20 under 32");
     // Text so large that 12 points do not fit under it on the next line
-    assert_eq!(lines_under(&[12.0], 72.0, true), 2, "12 under 72");
+    assert_eq!(lines_under(&[12.0], 72.0), 2, "12 under 72");
 }
 
-/// With set_headings_with_their_text, a heading that would be the last
+/// With set_word_processor_layout, a heading that would be the last
 /// row of a column goes on in the next with the first line of its text
 #[test]
 fn a_heading_never_ends_a_column_alone() {
@@ -649,36 +644,30 @@ fn a_heading_never_ends_a_column_alone() {
     let step = f.get_body_height(12.0) + f.get_line_gap(12.0);
     let descent = f.get_descent(12.0);
     let grid_first = f.get_ascent(12.0);
-    for keep in [false, true] {
-        let mut ps: Vec<Paragraph> =
-            (0..4).map(|i| paragraph(TextLine::new(font, 12.0, &format!("paragraph {i} in the main size")))).collect();
-        ps.push(heading(TextLine::new(font, 12.0, "The heading"), "H2"));
-        ps.extend((0..4).map(|i| paragraph(TextLine::new(font, 12.0, &format!("its text {i} in the main size")))));
-        let mut frame = TextFrame::new(ps);
-        frame.set_width(250.0);
-        frame.set_empty_line_between_paragraphs(false);
-        frame.set_headings_with_their_text(keep);
-        // Room for six lines: four paragraphs, the empty line, the heading
-        frame.set_height(grid_first + 5.0 * step + descent + 0.5);
-        let drawn: Rc<RefCell<Vec<(String, f64)>>> = Rc::default();
-        let into = drawn.clone();
-        frame.set_listener(Some(Box::new(move |l, x, _, _| into.borrow_mut().push((l.text.clone(), x)))));
-        let mut pages = vec![Page::new(612.0, 792.0).unwrap()];
-        let mut p = detached(&mut pdf, &mut pages, 0);
-        let fonts = p.fonts;
-        for x in [10.0, 300.0] {
-            frame.set_location(x, 50.0);
-            frame.draw_on(fonts, Some(&mut p));
-        }
-        let drawn = drawn.borrow();
-        let column_of = |t: &str| drawn.iter().find(|(s, _)| s.starts_with(t)).map(|(_, x)| *x >= 300.0);
-        if keep {
-            assert_eq!(column_of("The heading"), Some(true), "{drawn:?}");
-            assert_eq!(column_of("its text 0"), Some(true), "{drawn:?}");
-        } else {
-            assert_eq!(column_of("The heading"), Some(false), "without, it ends the column: {drawn:?}");
-        }
+    let mut ps: Vec<Paragraph> =
+        (0..4).map(|i| paragraph(TextLine::new(font, 12.0, &format!("paragraph {i} in the main size")))).collect();
+    ps.push(heading(TextLine::new(font, 12.0, "The heading"), "H2"));
+    ps.extend((0..4).map(|i| paragraph(TextLine::new(font, 12.0, &format!("its text {i} in the main size")))));
+    let mut frame = TextFrame::new(ps);
+    frame.set_width(250.0);
+    frame.set_word_processor_layout(true);
+    // Room for six lines: four paragraphs, the empty line, the heading
+    frame.set_height(grid_first + 5.0 * step + descent + 0.5);
+    let drawn: Rc<RefCell<Vec<(String, f64)>>> = Rc::default();
+    let into = drawn.clone();
+    frame.set_listener(Some(Box::new(move |l, x, _, _| into.borrow_mut().push((l.text.clone(), x)))));
+    let mut pages = vec![Page::new(612.0, 792.0).unwrap()];
+    let mut p = detached(&mut pdf, &mut pages, 0);
+    let fonts = p.fonts;
+    for x in [10.0, 300.0] {
+        frame.set_location(x, 50.0);
+        frame.draw_on(fonts, Some(&mut p));
     }
+    let drawn = drawn.borrow();
+    let column_of = |t: &str| drawn.iter().find(|(s, _)| s.starts_with(t)).map(|(_, x)| *x >= 300.0);
+    assert_eq!(column_of("paragraph 3"), Some(false), "{drawn:?}");
+    assert_eq!(column_of("The heading"), Some(true), "{drawn:?}");
+    assert_eq!(column_of("its text 0"), Some(true), "{drawn:?}");
 }
 
 /// The rows of the frame at 10, 10, each the text drawn on it.
@@ -703,7 +692,7 @@ fn row_texts(pdf: &mut Pdf, frame: &mut TextFrame) -> Vec<String> {
 #[test]
 fn a_long_word_of_joined_lines_fills_its_rows() {
     // A word longer than a row, of text lines joined with no space between
-    // (words of three languages): set_long_words_fill_rows breaks it as the
+    // (words of three languages): set_word_processor_layout breaks it as the
     // same word of one text line, each row full; unset, broken between lines
     let (mut pdf, font) = pdf();
     let word = "m".repeat(30) + "αβψabc" + &"n".repeat(30) + " end";
@@ -717,7 +706,7 @@ fn a_long_word_of_joined_lines_fills_its_rows() {
         let mut frame = TextFrame::new(vec![p]);
         frame.set_width(400.0);
         frame.set_height(500.0);
-        frame.set_long_words_fill_rows(fill);
+        frame.set_word_processor_layout(fill);
         frame
     };
     let one = row_texts(&mut pdf, &mut frame_of(&[word], false));

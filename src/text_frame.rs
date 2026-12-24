@@ -176,26 +176,18 @@ pub struct TextFrame {
     // The space between paragraphs that set_paragraph_gap sets, in points,
     // when it was set: the rows are then off the grid
     paragraph_gap: Option<f64>,
-    // set_first_row_hangs: the frame's first row just under its top, off
-    // the grid; and whether the open row is that row
-    first_row_hangs: bool,
+    // set_word_processor_layout: the paragraphs laid out as in a word
+    // processor
+    word_processor: bool,
     // set_first_row_ascent: how far under the frame's top the baseline of a
     // first row that hangs is at least; and how far the last one drawn
     // needed to be for its own text
     first_row_ascent: f64,
     first_row_needs: f64,
-    // set_empty_line_between_paragraphs: one empty line of the grid between
-    // paragraphs, true unless set
-    empty_line_between: bool,
-    // set_headings_with_their_text: an empty line of the grid above a
-    // heading, the text under it on the next, and larger text moving a row
-    // only past what the line has spare
-    headings_with_text: bool,
-    // set_long_words_fill_rows: a word longer than a row, of text lines
-    // joined with no space between, filling each row
-    long_words_fill: bool,
-    // Whether the token is the rest of such a word, begun on a row before
+    // Whether the token is the rest of a word longer than a row, of text
+    // lines joined with no space between, begun on a row before
     in_long_word: bool,
+    // Whether the open row is the frame's first, just under its top
     row_hangs: bool,
     pub x: f64,
     pub y: f64,
@@ -260,12 +252,9 @@ impl TextFrame {
             listener: None,
             line_spacing: 1.0,
             paragraph_gap: None,
-            first_row_hangs: false,
+            word_processor: false,
             first_row_ascent: 0.0,
             first_row_needs: 0.0,
-            empty_line_between: true,
-            headings_with_text: false,
-            long_words_fill: false,
             in_long_word: false,
             row_hangs: false,
             x: 0.0,
@@ -360,20 +349,34 @@ impl TextFrame {
         self.paragraph_gap = Some(if gap > 0.0 { f(gap) } else { 0.0 });
     }
 
-    /// SetFirstRowHangs: the frame's first row hangs just under the top of
-    /// the frame, as low as its tallest text needs and no lower, off the
-    /// grid; the rows after it go on the grid, on the first of its lines
-    /// with room under that row. Off unless set: a first row of text larger
-    /// than the grid's goes lower by whole lines of the grid, and a size
-    /// made larger may leave room above it, or none, as it fits the lines.
-    /// Rust only; no effect with set_paragraph_gap, whose rows are all off
-    /// the grid.
-    pub fn set_first_row_hangs(&mut self, hangs: bool) {
-        self.first_row_hangs = hangs;
+    /// SetWordProcessorLayout: true lays the paragraphs out as a word
+    /// processor does, the rows after the first on the grid, so the lines
+    /// of frames side by side line up:
+    /// - A paragraph goes on the next line, as a wrapped line does, and an
+    ///   empty paragraph is the empty line.
+    /// - The first row hangs just under the top of the frame, as low as its
+    ///   tallest text needs, off the grid; the next is on the first line of
+    ///   the grid with room under it.
+    /// - A heading (structure type H1 to H6) has one empty line above it,
+    ///   none at the top of the frame, after an empty paragraph, or when it
+    ///   is all smaller than the frame's main text; and it goes on in the
+    ///   next frame with the first line of its text, never last in a frame.
+    /// - Larger text lowers its row only for what it needs past the room its
+    ///   line has spare: what the line spacing adds, and 0.15 of the size of
+    ///   the grid's text, of the room fonts keep for accents. Smaller text
+    ///   under larger leaves it the room it does not need.
+    /// - A word longer than a row fills each row, also when it is of text
+    ///   lines joined with no space between (another language or style).
+    ///
+    /// False unless set. With set_paragraph_gap, whose rows are off the
+    /// grid, only the headings kept with their text and the long words are
+    /// so. Rust only, for PDFjet Write.
+    pub fn set_word_processor_layout(&mut self, on: bool) {
+        self.word_processor = on;
     }
 
     /// SetFirstRowAscent: the baseline of a first row that hangs
-    /// (set_first_row_hangs) at least this far under the top of the frame,
+    /// (set_word_processor_layout) at least this far under the top of the frame,
     /// lower than its text needs, and the grid of the rows after it as much
     /// lower, so that the rows of frames side by side are level from the
     /// first: each frame given the most that get_first_row_ascent tells of
@@ -388,44 +391,6 @@ impl TextFrame {
     /// skipped; 0 when it had no row, or one that does not hang. Rust only.
     pub fn get_first_row_ascent(&self) -> f64 {
         self.first_row_needs
-    }
-
-    /// A word longer than a row whose pieces are text lines joined with no
-    /// space between (words of another language or style run on): true
-    /// fills each row with it, its pieces one after another and broken
-    /// between characters at the row's end, as a word of one text line is.
-    /// Off unless set: each piece of such a word starts a row of its own,
-    /// as the word does not fit one. Rust only.
-    pub fn set_long_words_fill_rows(&mut self, fill: bool) {
-        self.long_words_fill = fill;
-    }
-
-    /// SetEmptyLineBetweenParagraphs: false puts the next paragraph on the
-    /// next line of the grid, as a wrapped line goes, so one paragraph break
-    /// is the next line and an empty paragraph the empty line, as in word
-    /// processors; the rows stay on the grid, so the lines of frames side by
-    /// side line up. True unless set: one empty line of the grid between
-    /// paragraphs. Rust only; no effect with set_paragraph_gap.
-    pub fn set_empty_line_between_paragraphs(&mut self, empty_line: bool) {
-        self.empty_line_between = empty_line;
-    }
-
-    /// SetHeadingsWithTheirText: true puts one empty line of the grid above
-    /// a heading (a paragraph of structure type H1 to H6), none at the top
-    /// of the frame, where an empty paragraph is already above it, or above
-    /// a heading all smaller than the frame's main text, and the
-    /// text under the heading on the next line, so a heading sits with the
-    /// text it heads. And a row of larger text, a heading's or a word's,
-    /// goes lower only for what its text needs past the room its line has
-    /// spare: what the line spacing adds, and 0.15 of the size of the
-    /// grid's text, of the room fonts keep for accents above their capitals
-    /// and below their descenders; so a word or a heading a little larger
-    /// keeps its line. A row of text all smaller than the grid's rises less,
-    /// and the larger text of the row above has that room too. The rows stay
-    /// on the grid. False unless set. Rust
-    /// only, for PDFjet Write; no effect with set_paragraph_gap.
-    pub fn set_headings_with_their_text(&mut self, with_text: bool) {
-        self.headings_with_text = with_text;
     }
 
     /// The text line of the grid, found the first time: the frame's main
@@ -458,7 +423,7 @@ impl TextFrame {
     fn grid_ascent(&self, fonts: &[Font]) -> f64 {
         let line = self.grid_ref();
         let ascent = fonts[line.font].get_ascent(line.font_size);
-        let hangs = self.first_row_hangs && self.paragraph_gap.is_none();
+        let hangs = self.word_processor && self.paragraph_gap.is_none();
         if hangs { ascent.max(self.first_row_ascent) } else { ascent }
     }
 
@@ -487,7 +452,7 @@ impl TextFrame {
     /// of a line of whole lines takes those lines
     fn lines_for(&self, fonts: &[Font], mut extra: f64) -> usize {
         let step = self.line_advance(fonts, self.grid_ref());
-        if self.headings_with_text {
+        if self.word_processor {
             let g = self.grid_ref();
             let body = fonts[g.font].get_body_height(g.font_size);
             extra = f(extra - f(f(step - body).max(0.0) + f(0.15 * g.font_size)));
@@ -501,7 +466,7 @@ impl TextFrame {
     /// extraAbove: how far the text line rises above the ascent of the
     /// grid's text, when it is larger than that text; text of the grid's
     /// size or smaller, inline code or a word in another font, never moves a
-    /// row. With set_headings_with_their_text, smaller text is less than 0,
+    /// row. With set_word_processor_layout, smaller text is less than 0,
     /// what it rises less, which the larger text of the row before may take.
     /// With set_paragraph_gap, whose rows are off the grid, it is the
     /// difference of the two ascents for any text, less than 0 for text that
@@ -512,7 +477,7 @@ impl TextFrame {
             return f(fonts[line.font].get_ascent(line.font_size) - fonts[g.font].get_ascent(g.font_size));
         }
         let extra = f(fonts[line.font].get_ascent(line.font_size) - fonts[g.font].get_ascent(g.font_size));
-        if self.headings_with_text && line.font_size < g.font_size {
+        if self.word_processor && line.font_size < g.font_size {
             return extra.min(0.0);
         }
         if line.font_size <= g.font_size {
@@ -762,11 +727,10 @@ impl TextFrame {
                 // The next paragraph after an empty line of the grid, on the
                 // next line without it, or after the gap: from the bottom of
                 // the grid's text to its top
-                self.next_index = self.row_index + if self.empty_line_between { 2 } else { 1 };
+                self.next_index = self.row_index + if self.word_processor { 1 } else { 2 };
                 // A heading after an empty line of its own, unless the
                 // paragraph before is empty, an empty line already
-                if self.headings_with_text
-                    && !self.empty_line_between
+                if self.word_processor
                     && !is_empty_paragraph(&self.paragraphs[pi])
                     && self.paragraphs.get(pi + 1).is_some_and(is_heading)
                     && !self.smaller_heading(pi + 1)
@@ -807,7 +771,7 @@ impl TextFrame {
     fn open_row(&mut self, fonts: &[Font], lr: LineRef) -> bool {
         self.grid();
         let first = !self.row_placed;
-        self.row_hangs = first && self.first_row_hangs && self.paragraph_gap.is_none();
+        self.row_hangs = first && self.word_processor && self.paragraph_gap.is_none();
         self.row_base = if first { 0 } else { self.next_index };
         self.row_below = if first { 0.0 } else { self.below_extra };
         self.row_shift = if first { 0.0 } else { self.shift };
@@ -821,7 +785,7 @@ impl TextFrame {
         // A heading kept with the first line of the text it heads: one that
         // would be the last of the frame goes on in the next with it
         if !first
-            && self.headings_with_text
+            && self.word_processor
             && lr.1 == 0
             && self.tokens.is_none()
             && !self.fits_with_next(fonts, lr.0, above)
@@ -958,9 +922,9 @@ impl TextFrame {
             }
             // A word no row holds, of text lines joined: each piece where
             // there is room, the next on after it, the row's end broken
-            // between characters (set_long_words_fill_rows); and the rest of
+            // between characters (set_word_processor_layout); and the rest of
             // such a word begun on a row before, its last piece too
-            let never_fits = self.long_words_fill
+            let never_fits = self.word_processor
                 && !leading
                 && !reserved
                 && (self.in_long_word
