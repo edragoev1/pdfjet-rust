@@ -97,7 +97,7 @@ export interface Table {
 }
 
 interface ImageBase {
-    /** The id of the bytes given beside the JSON: PNG, JPEG or SVG. */
+    /** The id of the bytes given beside the JSON: PNG, JPEG, BMP or SVG. */
     image: string;
     /** Points. */
     width?: number;

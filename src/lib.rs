@@ -22,6 +22,7 @@ pub mod barcode;
 pub mod base64;
 pub mod bidi;
 pub mod big_table;
+pub mod bmp;
 pub mod builtin_faces;
 pub mod bytes;
 pub mod cff_subset;

@@ -1,4 +1,4 @@
-//! A PNG or a JPEG drawn on a page: the file read, and written as an image
+//! A PNG, a JPEG or a BMP (bmp.rs) drawn on a page: the file read, and written as an image
 //! XObject. An opaque PNG's IDAT data as it is, with the
 //! /DecodeParms of its filters; any other PNG decoded and compressed again,
 //! its alpha in a soft mask; a JPEG byte for byte, turned by its Exif
@@ -9,7 +9,7 @@ use crate::font::f;
 use crate::page::PageRef;
 use crate::pdf::Core;
 
-const MAX_DECODED_LENGTH: usize = 256 << 20;
+pub(crate) const MAX_DECODED_LENGTH: usize = 256 << 20;
 /// The largest image data of an interlaced PNG: 64 MiB. The whole image is
 /// held while its passes are put in their places (deinterlace), so that
 /// one at the limit fits the 128 MB of a Worker; a 190 KB interlaced PNG of
@@ -55,7 +55,7 @@ pub fn read_image(data: &[u8]) -> Result<ImageData, String> {
     read_image_with(data, false)
 }
 
-/// The PNG or the JPEG read. Every PNG is read with little memory, its data
+/// The PNG, the JPEG or the BMP read. Every PNG is read with little memory, its data
 /// inflated, unfiltered and compressed again a row at a time, never whole
 /// (stream_png): the same objects, the same bytes, as the whole
 /// image read at once gave (tests/png_paths.rs), which held its data four
@@ -66,7 +66,9 @@ pub fn read_image_with(data: &[u8], _low_memory: bool) -> Result<ImageData, Stri
     match crate::limits::image_kind(data) {
         "png" => read_png(data),
         "jpg" => read_jpg(data),
-        _ => Err("The image is not a PNG or a JPEG.".into()),
+        // Not one of image_kind's: a request's images are not BMPs
+        _ if crate::bmp::is_bmp(data) => crate::bmp::read_bmp(data),
+        _ => Err("The image is not a PNG, a JPEG or a BMP.".into()),
     }
 }
 
@@ -251,9 +253,9 @@ fn append_stream(c: &mut Core, bytes: &[u8]) {
     c.end_obj();
 }
 
-const POINTS_PER_METER: f64 = 72.0 / 0.0254;
+pub(crate) const POINTS_PER_METER: f64 = 72.0 / 0.0254;
 
-fn is_writable(v: f64) -> bool {
+pub(crate) fn is_writable(v: f64) -> bool {
     v.abs() < 2147483648.0
 }
 
@@ -553,18 +555,18 @@ struct StreamParts<'a> {
 /// of their size at 7, and 20 to 40% faster: the fair test's invoice, its
 /// logo with an alpha, 1.50 ms to 1.21 (13 December 2026). The compressed
 /// bytes change with the level, the samples they decode to do not.
-fn image_level(w: usize, h: usize) -> u32 {
+pub(crate) fn image_level(w: usize, h: usize) -> u32 {
     if w.saturating_mul(h) >= 1_000_000 { 7 } else { 5 }
 }
 
-struct Deflater {
+pub(crate) struct Deflater {
     encoder: flate2::write::ZlibEncoder<Vec<u8>>,
     pushed: usize,
     same: i32,
 }
 
 impl Deflater {
-    fn new(level: u32) -> Deflater {
+    pub(crate) fn new(level: u32) -> Deflater {
         Deflater {
             encoder: flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::new(level)),
             pushed: 0,
@@ -572,7 +574,7 @@ impl Deflater {
         }
     }
 
-    fn push(&mut self, bytes: &[u8]) {
+    pub(crate) fn push(&mut self, bytes: &[u8]) {
         use std::io::Write;
         self.pushed += bytes.len();
         if self.same != -2 {
@@ -588,13 +590,14 @@ impl Deflater {
         self.encoder.write_all(bytes).expect("a Vec takes all");
     }
 
-    fn finish(self) -> Vec<u8> {
+    pub(crate) fn finish(self) -> Vec<u8> {
         self.encoder.finish().expect("a Vec takes all")
     }
 
-    /// The stream, unless nothing was pushed or every byte was the value
-    fn finish_unless_all(self, value: u8) -> Option<Vec<u8>> {
-        if self.pushed == 0 || self.same == value as i32 {
+    /// The stream, unless nothing was pushed or every byte was the same one
+    /// of the values
+    pub(crate) fn finish_unless_all(self, values: &[u8]) -> Option<Vec<u8>> {
+        if self.pushed == 0 || values.iter().any(|&v| self.same == v as i32) {
             return None;
         }
         Some(self.finish())
@@ -652,7 +655,7 @@ fn stream_png(p: StreamParts) -> Result<ImageData, String> {
                         }
                         alpha.push(&line);
                     })?;
-                    png.alpha = alpha.finish_unless_all(255);
+                    png.alpha = alpha.finish_unless_all(&[255]);
                 }
             }
             png.stream = match p.image {
@@ -719,7 +722,7 @@ fn stream_png(p: StreamParts) -> Result<ImageData, String> {
         each_row(&p, bpp, &mut each)?;
     }
     png.stream = color.finish();
-    png.alpha = alpha.finish_unless_all(255);
+    png.alpha = alpha.finish_unless_all(&[255]);
     Ok(png)
 }
 

@@ -19,7 +19,7 @@ Every PDF, every time: there is nothing to turn on.
   of your own works too, Chinese, Japanese and Korean among them.
 - Right to left text: Hebrew and Arabic, in a font of your own that has
   them, with numbers and Latin words in it.
-- PNG, JPEG and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
+- PNG, JPEG, BMP and SVG images; QR codes, Code 128, EAN-13 and UPC-A barcodes.
 - Bar charts that compare a few values, as simple as a chart can be.
 - Line charts of a few lines over time, each labeled at its end: no legend to read.
 - Donut and pie charts of the shares of a whole, their percentages worked out.
@@ -157,7 +157,7 @@ await writeFile(`invoice-${order.number}.pdf`, await doc.pdf());
 | `list(items, options?)` | a list; an array of items is the sub-list of the item before it; `numbered`, `start` |
 | `table(header, options?)` | a table: `widths`, `align`, `background` per column; `large`, `rowHeight` |
 | `columns(widths?)` | a row of columns, read one after the other |
-| `image(bytes, options)` | PNG, JPEG or SVG: `alt`, or `decorative: true` |
+| `image(bytes, options)` | PNG, JPEG, BMP or SVG: `alt`, or `decorative: true` |
 | `barcode(value, type, options)` | `"qr"`, `"code128"`, `"ean13"` or `"upca"`, with its `alt` |
 | `barChart(title, options?)` | a bar chart; `.bar(name, value)` adds each bar: `subtitle`, `highlight`, `reference` |
 | `lineChart(title, options?)` | a line chart; `.line(name, values)` adds each line: `categories`, `highlight`, `markers` |
@@ -172,7 +172,7 @@ await writeFile(`invoice-${order.number}.pdf`, await doc.pdf());
 When the page is yours to lay out, `@pdfjet/core/draw` draws on it with
 typed classes, as PDFjet does in Java and .NET: a `TextLine` at a point, a
 `TextBlock` in a width, a `Table`, a `BigTable` of thousands of rows, a
-barcode, a path, a PNG, JPEG or SVG image. You give each place; the PDF is
+barcode, a path, a PNG, JPEG, BMP or SVG image. You give each place; the PDF is
 still tagged for screen readers and PDF/A-3a, so an image or a barcode needs
 its alternate description, and is refused without one.
 
@@ -552,7 +552,7 @@ Hebrew, but no Greek, so a Greek paragraph in that document takes
 `"font": "Plex Sans"`.
 
 Images are SVG, PNG of every kind, and JPEG in gray or RGB of up to 250
-million pixels. A CMYK JPEG is refused, since the PDFs are PDF/A in sRGB:
+million pixels, and BMP that is not compressed. A CMYK JPEG is refused, since the PDFs are PDF/A in sRGB:
 save it as RGB.
 
 **Many documents with the same fonts and images,** a server's invoices or
