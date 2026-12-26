@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pdfjet::markdown::detached;
 use pdfjet::page::Page;
-use pdfjet::paragraph::Paragraph;
+use pdfjet::paragraph::{Paragraph, ParagraphAlignment};
 use pdfjet::pdf::{Pdf, PdfOptions};
 use pdfjet::text_frame::TextFrame;
 use pdfjet::text_line::TextLine;
@@ -121,4 +121,35 @@ fn a_lists_items_hang_in_a_word_processors_layout() {
     assert_eq!(xs(Some((0, 0))), [60.0, 60.0], "{d:?}");
     assert_eq!(xs(Some((1, 0))), [40.0, 40.0], "{d:?}");
     assert_eq!(xs(Some((2, 0))), [60.0], "{d:?}");
+}
+
+/// An item whose first row in a column holds only its spaces, its first word
+/// too wide for the rest of the row, has its label once all the same, also
+/// when the word goes on in the next column.
+#[test]
+fn an_items_label_is_drawn_once_wherever_its_text_starts() {
+    let (mut pdf, font) = pdf();
+    let word = "w".repeat(60);
+    for align in [ParagraphAlignment::Justify, ParagraphAlignment::Left] {
+        for height in 10..60 {
+            let mut item = Paragraph::new();
+            item.set_text_alignment(align);
+            item.set_list_label(TextLine::new(font, 12.0, "1."), 20.0);
+            let mut line = TextLine::new(font, 12.0, &format!("   {word} end"));
+            line.keep_spaces = true;
+            item.add(line);
+            let mut frame = TextFrame::new(vec![item]);
+            frame.set_word_processor_layout(true);
+            frame.set_width(200.0);
+            frame.set_height(height as f64);
+            let drawn = listened(&mut frame);
+            for _ in 0..20 {
+                draw(&mut pdf, &mut frame);
+                // Measuring between draws changes nothing
+                frame.draw_on(&pdf.fonts, None);
+            }
+            let labels = drawn.borrow().iter().filter(|p| p.3.is_none()).count();
+            assert_eq!(labels, 1, "{height}");
+        }
+    }
 }

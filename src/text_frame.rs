@@ -216,6 +216,10 @@ pub struct TextFrame {
     element_paragraph: Option<usize>,
     element: Option<ElemId>,
     continued_paragraph: Option<usize>,
+    // The paragraph that has text drawn, and so its label, by this DrawOn or
+    // one before (set_word_processor_layout): a first row of spaces only,
+    // justified, draws nothing, and the label goes with the next
+    begun_paragraph: Option<usize>,
     in_list: bool,
     // The open list is a numbered one (set_word_processor_layout)
     list_numbered: bool,
@@ -280,6 +284,7 @@ impl TextFrame {
             element_paragraph: None,
             element: None,
             continued_paragraph: None,
+            begun_paragraph: None,
             in_list: false,
             list_numbered: false,
             in_item: false,
@@ -379,8 +384,9 @@ impl TextFrame {
     /// - A list's item is its indent (Paragraph::set_list_label) in from the
     ///   left of the frame, every row of it, its label at the left of the
     ///   frame and not outside it; at most half the width. The list is tagged
-    ///   as numbered (/ListNumbering) when its labels start with a digit, and
-    ///   a bulleted and a numbered one in a row are two lists.
+    ///   as numbered (/ListNumbering) when its labels start with a digit; a
+    ///   bulleted and a numbered one in a row are two lists, and so is a
+    ///   numbered one from "1." after another.
     ///
     /// False unless set. With set_paragraph_gap, whose rows are off the
     /// grid, only the headings kept with their text, the long words and the
@@ -651,6 +657,7 @@ impl TextFrame {
         let start_tokens = if measuring { self.tokens.clone() } else { None };
         let start_token = self.token_index;
         let start_token_start = self.token_start;
+        let start_begun = self.begun_paragraph;
         self.element_paragraph = None;
         self.element = None;
         self.continued_paragraph = if continued { Some(start_paragraph) } else { None };
@@ -669,6 +676,7 @@ impl TextFrame {
             self.tokens = start_tokens;
             self.token_index = start_token;
             self.token_start = start_token_start;
+            self.begun_paragraph = start_begun;
         }
         (f(self.x + self.w), bottom)
     }
@@ -1120,8 +1128,11 @@ impl TextFrame {
             f(f(last.x + Measure::of(self.line(last.line)).width(fonts, &last.text[..trimmed])) - self.x)
         };
         if alignment == ParagraphAlignment::Justify && !last_row_of_paragraph {
+            let begins = self.row.iter().find(|p| p.text.iter().any(|&c| c != 0x20)).map(|p| p.paragraph);
             self.draw_justified_row(fonts, page, end_space);
+            self.begun_paragraph = begins.or(self.begun_paragraph);
         } else {
+            let begins = self.row[0].paragraph;
             let mut shift = 0.0;
             let row_width = if matches!(alignment, ParagraphAlignment::Right | ParagraphAlignment::Center) {
                 row_width()
@@ -1173,6 +1184,7 @@ impl TextFrame {
                     self.paragraphs[part.paragraph].x2 = x2;
                 }
             }
+            self.begun_paragraph = Some(begins);
         }
         self.row.clear();
     }
@@ -1262,7 +1274,10 @@ impl TextFrame {
             let continued = self.continued_paragraph == Some(pi);
             if self.paragraphs[pi].list_label.is_some() {
                 let numbered = self.word_processor && is_numbered(&self.paragraphs[pi]);
-                if self.in_list && self.list_numbered != numbered {
+                // One from 1 right after an item is another list's first
+                let starts =
+                    numbered && !continued && self.paragraphs[pi].list_label.as_ref().is_some_and(|l| l.text == "1.");
+                if self.in_list && (self.list_numbered != numbered || starts) {
                     self.close_list(Some(page));
                 }
                 if !self.in_list {
@@ -1272,7 +1287,8 @@ impl TextFrame {
                     self.list_numbered = numbered;
                 }
                 page.begin_struct_element("LI");
-                if !continued {
+                let labeled = if self.word_processor { self.begun_paragraph == Some(pi) } else { continued };
+                if !labeled {
                     let paragraph = &self.paragraphs[pi];
                     let mut label = paragraph.list_label.clone().unwrap();
                     label.structure_type = "Lbl".into();
