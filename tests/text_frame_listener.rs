@@ -92,3 +92,33 @@ fn a_lists_label_has_no_source() {
     assert!((d[0].1 - 20.0).abs() < 0.01);
     assert!(d[1..].iter().all(|p| p.3 == Some((0, 0))), "{d:?}");
 }
+
+/// With set_word_processor_layout, a list's items are in from the left, the
+/// second row under the first, the label at the left of the frame; and
+/// after the list the text is at the left again.
+#[test]
+fn a_lists_items_hang_in_a_word_processors_layout() {
+    let (mut pdf, font) = pdf();
+    let item = |label: &str, text: &str| {
+        let mut p = Paragraph::new();
+        if !label.is_empty() {
+            p.set_list_label(TextLine::new(font, 12.0, label), 20.0);
+        }
+        p.add(TextLine::new(font, 12.0, text));
+        p
+    };
+    let long = "An item of more words than one row of the frame holds, so on two";
+    let mut frame = TextFrame::new(vec![item("9.", long), item("", long), item("•", "Last")]);
+    frame.set_word_processor_layout(true);
+    frame.set_width(250.0);
+    frame.set_height(500.0);
+    frame.set_location(40.0, 10.0);
+    let drawn = listened(&mut frame);
+    draw(&mut pdf, &mut frame);
+    let d = drawn.borrow();
+    let xs = |source: Option<(usize, usize)>| d.iter().filter(|p| p.3 == source).map(|p| p.1).collect::<Vec<_>>();
+    assert_eq!(xs(None), [40.0, 40.0], "{d:?}");
+    assert_eq!(xs(Some((0, 0))), [60.0, 60.0], "{d:?}");
+    assert_eq!(xs(Some((1, 0))), [40.0, 40.0], "{d:?}");
+    assert_eq!(xs(Some((2, 0))), [60.0], "{d:?}");
+}

@@ -1618,8 +1618,14 @@ impl PageRef<'_> {
     }
 
     pub fn begin_struct_element(&mut self, structure: &str) {
+        self.begin_struct_element_with(structure, "");
+    }
+
+    /// begin_struct_element, the element with attributes, as a list's
+    /// /ListNumbering
+    pub(crate) fn begin_struct_element_with(&mut self, structure: &str, attributes: &str) {
         let p = self.page.struct_parent;
-        let element = self.add_struct_element(p, structure, "", false);
+        let element = self.add_struct_element(p, structure, attributes, false);
         self.page.struct_element_stack.push(p);
         if element.is_some() {
             self.page.struct_parent = element;

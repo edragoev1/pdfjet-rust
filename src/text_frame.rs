@@ -131,6 +131,12 @@ fn is_heading(p: &Paragraph) -> bool {
     t.len() == 2 && t[0] == b'H' && (b'1'..=b'6').contains(&t[1])
 }
 
+/// Whether the paragraph is an item of a numbered list: its label starts
+/// with a digit
+fn is_numbered(p: &Paragraph) -> bool {
+    p.list_label.as_ref().is_some_and(|l| l.text.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 // A paragraph with no text but white space, as an empty line is (a word
 // processor's may hold a no-break space, to keep its line's height)
 fn is_empty_paragraph(p: &Paragraph) -> bool {
@@ -211,6 +217,8 @@ pub struct TextFrame {
     element: Option<ElemId>,
     continued_paragraph: Option<usize>,
     in_list: bool,
+    // The open list is a numbered one (set_word_processor_layout)
+    list_numbered: bool,
     in_item: bool,
     x_text: f64,
     y_text: f64,
@@ -273,6 +281,7 @@ impl TextFrame {
             element: None,
             continued_paragraph: None,
             in_list: false,
+            list_numbered: false,
             in_item: false,
             x_text: 0.0,
             y_text: 0.0,
@@ -367,10 +376,15 @@ impl TextFrame {
     ///   under larger leaves it the room it does not need.
     /// - A word longer than a row fills each row, also when it is of text
     ///   lines joined with no space between (another language or style).
+    /// - A list's item is its indent (Paragraph::set_list_label) in from the
+    ///   left of the frame, every row of it, its label at the left of the
+    ///   frame and not outside it; at most half the width. The list is tagged
+    ///   as numbered (/ListNumbering) when its labels start with a digit, and
+    ///   a bulleted and a numbered one in a row are two lists.
     ///
     /// False unless set. With set_paragraph_gap, whose rows are off the
-    /// grid, only the headings kept with their text and the long words are
-    /// so. Rust only, for PDFjet Write.
+    /// grid, only the headings kept with their text, the long words and the
+    /// lists are so. Rust only, for PDFjet Write.
     pub fn set_word_processor_layout(&mut self, on: bool) {
         self.word_processor = on;
     }
@@ -640,7 +654,10 @@ impl TextFrame {
         self.element_paragraph = None;
         self.element = None;
         self.continued_paragraph = if continued { Some(start_paragraph) } else { None };
+        let (x, w) = (self.x, self.w);
         let mut bottom = self.draw_paragraphs(fonts, page.as_deref_mut());
+        // Back from the last paragraph's, a list's item (inset)
+        (self.x, self.w) = (x, w);
         self.close_list(page);
         self.text_bottom = bottom;
         if self.h > 0.0 {
@@ -654,6 +671,16 @@ impl TextFrame {
             self.token_start = start_token_start;
         }
         (f(self.x + self.w), bottom)
+    }
+
+    /// inset: how far in from the left of the frame the rows of the paragraph
+    /// are, a list's item's, with set_word_processor_layout
+    fn inset(&self, pi: usize, width: f64) -> f64 {
+        let p = &self.paragraphs[pi];
+        if !self.word_processor || p.list_label.is_none() {
+            return 0.0;
+        }
+        p.list_label_indent.max(0.0).min(f(width / 2.0))
     }
 
     fn draw_paragraphs(&mut self, fonts: &[Font], mut page: Option<&mut PageRef>) -> f64 {
@@ -673,8 +700,12 @@ impl TextFrame {
         self.row.clear();
         self.row_bottom = self.y;
         let mut bottom = self.y;
+        let (x, w) = (self.x, self.w);
         while self.paragraph_index < self.paragraphs.len() {
             let pi = self.paragraph_index;
+            let inset = self.inset(pi, w);
+            (self.x, self.w) = (f(x + inset), f(w - inset));
+            self.x_text = self.x;
             while self.line_index < self.paragraphs[pi].lines.len() {
                 let lr = (pi, self.line_index);
                 if !self.row_open && !self.open_row(fonts, lr) {
@@ -1230,16 +1261,24 @@ impl TextFrame {
             self.close_item(page);
             let continued = self.continued_paragraph == Some(pi);
             if self.paragraphs[pi].list_label.is_some() {
+                let numbered = self.word_processor && is_numbered(&self.paragraphs[pi]);
+                if self.in_list && self.list_numbered != numbered {
+                    self.close_list(Some(page));
+                }
                 if !self.in_list {
-                    page.begin_struct_element("L");
+                    let attributes = if numbered { "<</O /List /ListNumbering /Decimal>>" } else { "" };
+                    page.begin_struct_element_with("L", attributes);
                     self.in_list = true;
+                    self.list_numbered = numbered;
                 }
                 page.begin_struct_element("LI");
                 if !continued {
                     let paragraph = &self.paragraphs[pi];
                     let mut label = paragraph.list_label.clone().unwrap();
                     label.structure_type = "Lbl".into();
-                    label.set_location(f(x - paragraph.list_label_indent), y);
+                    // Of a narrow frame, no farther than its rows are in
+                    let most = if self.word_processor { self.w } else { f64::INFINITY };
+                    label.set_location(f(x - paragraph.list_label_indent.min(most)), y);
                     self.tell(true, &label, None);
                     label.draw_on(page);
                     self.paragraphs[pi].list_label = Some(label);
